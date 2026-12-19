@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import http from 'node:http';
+import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import { hasPermission, signJwt, verifyJwt, verifyPassword } from '../authentication/auth.mjs';
 import { createLocalDatabase } from '../database/localStore.mjs';
@@ -322,7 +323,7 @@ export function createApiServer({
   return { server, repo };
 }
 
-const isMain = process.argv[1] && import.meta.url === new URL(`file:///${process.argv[1].replace(/\\/g, '/')}`).href;
+const isMain = Boolean(process.argv[1]) && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (isMain) {
   const port = Number(process.env.PORT || process.env.API_PORT || 4000);
   const host = process.env.HOST || (process.env.PORT ? '0.0.0.0' : '127.0.0.1');
