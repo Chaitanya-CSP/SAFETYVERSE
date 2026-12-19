@@ -87,14 +87,63 @@ SAFETYVERSE/
 
 ---
 
-## Quick Verification (Phase 1)
-
-From the repository root:
+## Quick Verification (Phase 1–9)
 
 ```powershell
-# Verify SQLite offline schema, foreign keys, unique constraints, and negative cases
+# 1. Verify SQLite offline schema, PostgreSQL DDL, and OpenAPI 3.1 contract
 python backend/database/verify_schemas.py
+
+# 2. Verify mobile localization parity (81 keys across en/hi/sat) & offline SQLite restart
+python mobile-app/verify_phase3.py
+python mobile-app/verify_phase4.py
+python mobile-app/verify_phase5.py
+
+# 3. Run backend assessment, ES256/Ed25519 crypto, and E2E API integration tests
+npm test --prefix backend
+
+# 4. Type-check and build the Admin Dashboard
+npm run typecheck --prefix admin-dashboard
+npm run build --prefix admin-dashboard
 ```
+
+---
+
+## Setup & Run Instructions (Local & Cloud)
+
+### Local Setup (PostgreSQL + Backend API + Admin Dashboard)
+1. **Start PostgreSQL 16 (Docker)** and apply migrations:
+   ```powershell
+   docker run --name safetyverse-pg -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=localdevpassword -e POSTGRES_DB=safetyverse -p 5432:5432 -d postgres:16-alpine
+   Get-Content backend/migrations/0001_initial_schema.sql -Raw | docker exec -i safetyverse-pg psql -U postgres -d safetyverse
+   Get-Content backend/migrations/0002_seed_reference_data.sql -Raw | docker exec -i safetyverse-pg psql -U postgres -d safetyverse
+   ```
+2. **Install & start Backend API (`http://127.0.0.1:4000/api/v1`):**
+   ```powershell
+   cd backend
+   npm install
+   $env:DATABASE_URL="postgresql://postgres:localdevpassword@localhost:5432/safetyverse"
+   node database/bootstrapAdmin.mjs --org-code ORG01 --org-name "My Industrial Plant" --email admin@plant.local --name "Plant Safety Admin" --password "ChangeMe123!"
+   npm start
+   ```
+3. **Install & start Admin Dashboard (`http://localhost:5173`):**
+   ```powershell
+   cd admin-dashboard
+   npm install
+   npm run dev
+   ```
+
+### Cloud Deployment (Supabase + Render + Vercel)
+- **PostgreSQL (Supabase):** Run `0001_initial_schema.sql` and `0002_seed_reference_data.sql` in the Supabase SQL Editor.
+- **Backend (Render Web Service):** Root directory `backend`, Build `npm install`, Start `npm start`, Env vars: `DATABASE_URL`, `AUTH_COOKIE_SECRET`, `CORS_ALLOWED_ORIGINS`.
+- **Frontend (Vercel):** Root directory `admin-dashboard`, Build `npm run build`, Output `dist`, Env var: `VITE_API_BASE_URL=https://<your-render-service>.onrender.com/api/v1`.
+
+---
+
+## Acknowledgements
+
+- Occupational safety standards & emergency response principles informed by industrial fire safety and confined-space entry guidelines (alarm-first evacuation, LOTO isolation, Permit-to-Work, and no-untrained-rescue protocols).
+- Typography: [Inter](https://fonts.google.com/specimen/Inter), [Noto Sans Devanagari](https://fonts.google.com/noto/specimen/Noto+Sans+Devanagari), and [Noto Sans Ol Chiki](https://fonts.google.com/noto/specimen/Noto+Sans+Ol+Chiki) (Google Fonts).
+- Open-source ecosystem: React, TypeScript, Tailwind CSS, Recharts, Lucide Icons, Node.js, PostgreSQL, `pg`, `zod`, `qrcode`, and Unity AR Foundation / ARCore.
 
 ---
 

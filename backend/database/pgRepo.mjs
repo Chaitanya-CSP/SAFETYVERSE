@@ -15,7 +15,11 @@ const QUESTION_BANKS = JSON.parse(
 const STATUS_RANK = { not_started: 1, in_progress: 2, module_completed: 3, certified: 4 };
 
 export function createPgRepo(connectionString) {
-  const pool = new Pool({ connectionString });
+  const isLocal = /localhost|127\.0\.0\.1/.test(connectionString);
+  const pool = new Pool({
+    connectionString,
+    ssl: isLocal ? false : { rejectUnauthorized: false },
+  });
 
   const logAudit = async ({ organizationId = null, actorUserId = null, actorDeviceId = null, actorType, action, targetType, targetId = null, metadata = {} }) => {
     await pool.query(
@@ -332,6 +336,83 @@ export function createPgRepo(connectionString) {
       );
       const w = rows[0];
       return { conflict: false, worker: { id: w.id, ...body, completedModulesCount: 0, pendingAssessmentsCount: 0, lastActivityAt: w.updated_at } };
+    },
+
+    getWorkerDetail: async (orgId, workerId) => {
+      const wRes = await pool.query('SELECT * FROM workers WHERE id = $1 AND organization_id = $2 LIMIT 1', [workerId, orgId]);
+      if (wRes.rows.length === 0) return null;
+      const w = wRes.rows[0];
+      const progress = (
+        await pool.query(
+          `SELECT tm.code AS "moduleCode", tm.default_title AS "moduleTitle", tp.delivery_mode AS "deliveryMode",
+                  tp.status, tp.completion_pct AS "completionPct", tp.updated_at AS "updatedAt"
+           FROM training_progress tp
+           JOIN training_modules tm ON tm.id = tp.module_id
+           WHERE tp.worker_id = $1`,
+          [workerId],
+        )
+      ).rows;
+      const attempts = (
+        await pool.query(
+          `SELECT aa.id, tm.code AS "moduleCode", aa.attempt_number AS "attemptNumber",
+                  aa.server_score_pct AS "serverScorePct", aa.passed_server AS "passedServer",
+                  aa.validation_status AS "validationStatus", aa.completed_at AS "completedAt"
+           FROM assessment_attempts aa
+           JOIN training_modules tm ON tm.id = aa.module_id
+           WHERE aa.worker_id = $1
+           ORDER BY aa.started_at DESC`,
+          [workerId],
+        )
+      ).rows;
+      const certificates = (
+        await pool.query(
+          `SELECT c.id, c.certificate_code AS "certificateCode", tm.code AS "moduleCode",
+                  c.assessment_score_pct AS "assessmentScorePct", c.status, c.issued_at AS "issuedAt", c.expires_at AS "expiresAt"
+           FROM certificates c
+           JOIN training_modules tm ON tm.id = c.module_id
+           WHERE c.worker_id = $1
+           ORDER BY c.issued_at DESC`,
+          [workerId],
+        )
+      ).rows;
+      return {
+        worker: {
+          id: w.id,
+          workerCode: w.worker_code,
+          fullName: w.full_name,
+          department: w.department,
+          siteLocation: w.site_location,
+          jobRole: w.job_role,
+          preferredLocale: w.preferred_locale,
+          employmentStatus: w.employment_status,
+        },
+        progress,
+        attempts,
+        certificates,
+      };
+    },
+
+    updateWorker: async (orgId, workerId, body) => {
+      const { rows } = await pool.query(
+        `UPDATE workers
+         SET full_name = $1, department = $2, site_location = $3, job_role = $4,
+             preferred_locale = $5, employment_status = $6
+         WHERE id = $7 AND organization_id = $8
+         RETURNING *`,
+        [body.fullName, body.department ?? null, body.siteLocation ?? null, body.jobRole ?? null, body.preferredLocale, body.employmentStatus, workerId, orgId],
+      );
+      if (rows.length === 0) return null;
+      const w = rows[0];
+      return {
+        id: w.id,
+        workerCode: w.worker_code,
+        fullName: w.full_name,
+        department: w.department,
+        siteLocation: w.site_location,
+        jobRole: w.job_role,
+        preferredLocale: w.preferred_locale,
+        employmentStatus: w.employment_status,
+      };
     },
 
     listCertificates: async (orgId, { q, status }) => {

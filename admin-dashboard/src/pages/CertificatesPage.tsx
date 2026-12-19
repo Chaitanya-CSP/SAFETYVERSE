@@ -1,5 +1,5 @@
 import QRCode from 'qrcode';
-import { Download, Eye, FileBadge, Printer, Search } from 'lucide-react';
+import { Ban, Download, Eye, FileBadge, Printer, Search } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { CertificatePreview } from '../components/CertificatePreview';
 import { DataTable, type TableColumn } from '../components/DataTable';
@@ -26,7 +26,7 @@ const CERT_TONE: Record<CertificateStatus, 'success' | 'warning' | 'danger' | 'n
 };
 
 export function CertificatesPage() {
-  const { t, locale } = useAppContext();
+  const { t, locale, notify } = useAppContext();
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [rows, setRows] = useState<CertificateRecord[]>([]);
@@ -36,6 +36,10 @@ export function CertificatesPage() {
   const [selectedCert, setSelectedCert] = useState<CertificateRecord | null>(null);
   const [previewLocale, setPreviewLocale] = useState<Locale>(locale);
   const [previewModule, setPreviewModule] = useState<'FIRE_SAFETY_01' | 'GAS_CONFINED_02'>('FIRE_SAFETY_01');
+  const [revokeTarget, setRevokeTarget] = useState<CertificateRecord | null>(null);
+  const [revokeReason, setRevokeReason] = useState('worker_retraining_required');
+  const [revokeDetails, setRevokeDetails] = useState('');
+  const [revoking, setRevoking] = useState(false);
 
   const loadCerts = useCallback(async () => {
     setLoading(true);
@@ -119,19 +123,35 @@ export function CertificatesPage() {
       label: 'Certificate',
       align: 'right',
       render: (r) => (
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={() => {
-            setSelectedCert(r);
-            setPreviewLocale(locale);
-            setPreviewModule((r.moduleCode as 'FIRE_SAFETY_01' | 'GAS_CONFINED_02') || 'FIRE_SAFETY_01');
-            setPreviewOpen(true);
-          }}
-        >
-          <Download className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>View / Download</span>
-        </Button>
+        <div className="flex justify-end gap-2">
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              setSelectedCert(r);
+              setPreviewLocale(locale);
+              setPreviewModule((r.moduleCode as 'FIRE_SAFETY_01' | 'GAS_CONFINED_02') || 'FIRE_SAFETY_01');
+              setPreviewOpen(true);
+            }}
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>View / Download</span>
+          </Button>
+          {r.status !== 'revoked' && (
+            <Button
+              variant="danger"
+              size="sm"
+              onClick={() => {
+                setRevokeTarget(r);
+                setRevokeReason('worker_retraining_required');
+                setRevokeDetails('');
+              }}
+            >
+              <Ban className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Revoke</span>
+            </Button>
+          )}
+        </div>
       ),
     },
   ];
@@ -215,6 +235,21 @@ export function CertificatesPage() {
     a.download = `${cert.certificateCode}.html`;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const handleRevoke = async () => {
+    if (!revokeTarget) return;
+    setRevoking(true);
+    try {
+      await api.revokeCertificate(revokeTarget.id, revokeReason, revokeDetails.trim() || undefined);
+      notify(`Certificate ${revokeTarget.certificateCode} revoked.`, 'warning');
+      setRevokeTarget(null);
+      void loadCerts();
+    } catch (err) {
+      notify(err instanceof ApiError ? err.message : 'Unable to revoke certificate.', 'danger');
+    } finally {
+      setRevoking(false);
+    }
   };
 
   return (
@@ -392,6 +427,71 @@ export function CertificatesPage() {
           status={selectedCert?.status}
           isTemplatePreview={!selectedCert}
         />
+      </Modal>
+
+      <Modal
+        open={Boolean(revokeTarget)}
+        onClose={() => setRevokeTarget(null)}
+        title={revokeTarget ? `Revoke Certificate ${revokeTarget.certificateCode}` : 'Revoke Certificate'}
+        subtitle="Revocation is permanent, updates public verification immediately, and writes an audit log entry."
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setRevokeTarget(null)}>
+              {t.common.cancel}
+            </Button>
+            <Button variant="danger" disabled={revoking} onClick={() => void handleRevoke()}>
+              <Ban className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{revoking ? 'Revoking...' : 'Confirm Revocation'}</span>
+            </Button>
+          </>
+        }
+      >
+        {revokeTarget && (
+          <div className="space-y-4">
+            <div className="rounded-[4px] border border-[#D9DEE2] bg-[#FAF9F5] p-3 text-xs">
+              <p className="font-semibold text-[#171C22]">
+                {revokeTarget.workerName} ({revokeTarget.workerCode})
+              </p>
+              <p className="mt-0.5 text-[#4C5661]">
+                {revokeTarget.moduleCode} · Score {revokeTarget.assessmentScorePct.toFixed(1)}%
+              </p>
+            </div>
+
+            <div>
+              <label htmlFor="revoke-reason" className="block text-xs font-semibold text-[#171C22]">
+                Revocation Reason
+              </label>
+              <select
+                id="revoke-reason"
+                value={revokeReason}
+                onChange={(e) => setRevokeReason(e.target.value)}
+                className="mt-1 min-h-10 w-full rounded-[4px] border border-[#C7CED4] bg-white px-3 text-sm"
+              >
+                <option value="worker_retraining_required">Worker Retraining Required</option>
+                <option value="assessment_invalidated">Assessment Invalidated</option>
+                <option value="score_mismatch">Score Mismatch</option>
+                <option value="compromised_device_key">Compromised Device Key</option>
+                <option value="duplicate_issuance">Duplicate Issuance</option>
+                <option value="administrative_error">Administrative Error</option>
+                <option value="other">Other</option>
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="revoke-details" className="block text-xs font-semibold text-[#171C22]">
+                Notes (Optional)
+              </label>
+              <textarea
+                id="revoke-details"
+                rows={3}
+                value={revokeDetails}
+                onChange={(e) => setRevokeDetails(e.target.value)}
+                placeholder="Reason recorded in audit logs"
+                className="mt-1 w-full rounded-[4px] border border-[#C7CED4] p-2.5 text-sm"
+              />
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );

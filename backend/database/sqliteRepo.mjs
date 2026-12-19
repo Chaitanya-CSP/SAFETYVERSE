@@ -81,6 +81,40 @@ export function createSqliteRepo(db) {
       return { conflict: false, worker: { id, ...body, completedModulesCount: 0, pendingAssessmentsCount: 0, lastActivityAt: now } };
     },
 
+    getWorkerDetail: async (orgId, workerId) => {
+      const w = db.prepare('SELECT * FROM workers WHERE id = ? AND organization_id = ? LIMIT 1').get(workerId, orgId);
+      if (!w) return null;
+      const progress = db.prepare('SELECT module_code AS moduleCode, module_code AS moduleTitle, delivery_mode AS deliveryMode, status, completion_pct AS completionPct, updated_at AS updatedAt FROM training_progress WHERE worker_id = ?').all(workerId);
+      const attempts = db.prepare('SELECT id, module_code AS moduleCode, attempt_number AS attemptNumber, server_score_pct AS serverScorePct, passed_server AS passedServer, validation_status AS validationStatus, completed_at AS completedAt FROM assessment_attempts WHERE worker_id = ? ORDER BY started_at DESC').all(workerId);
+      const certificates = db.prepare('SELECT id, certificate_code AS certificateCode, module_code AS moduleCode, assessment_score_pct AS assessmentScorePct, status, issued_at AS issuedAt, expires_at AS expiresAt FROM certificates WHERE worker_id = ? ORDER BY issued_at DESC').all(workerId);
+      return {
+        worker: {
+          id: w.id,
+          workerCode: w.worker_code,
+          fullName: w.full_name,
+          department: w.department,
+          siteLocation: w.site_location,
+          jobRole: w.job_role,
+          preferredLocale: w.preferred_locale,
+          employmentStatus: w.employment_status,
+        },
+        progress,
+        attempts: attempts.map((a) => ({ ...a, passedServer: Boolean(a.passedServer) })),
+        certificates,
+      };
+    },
+
+    updateWorker: async (orgId, workerId, body) => {
+      const existing = db.prepare('SELECT * FROM workers WHERE id = ? AND organization_id = ? LIMIT 1').get(workerId, orgId);
+      if (!existing) return null;
+      const now = new Date().toISOString();
+      db.prepare(`
+        UPDATE workers SET full_name = ?, department = ?, site_location = ?, job_role = ?, preferred_locale = ?, employment_status = ?, updated_at = ?
+        WHERE id = ? AND organization_id = ?
+      `).run(body.fullName, body.department ?? null, body.siteLocation ?? null, body.jobRole ?? null, body.preferredLocale, body.employmentStatus, now, workerId, orgId);
+      return { id: workerId, workerCode: existing.worker_code, ...body };
+    },
+
     listCertificates: async (orgId, { q, status }) => {
       let rows = db.prepare('SELECT * FROM certificates WHERE organization_id = ? ORDER BY issued_at DESC').all(orgId);
       if (q) rows = rows.filter((c) => c.certificate_code.toLowerCase().includes(q) || c.worker_code_snapshot.toLowerCase().includes(q) || c.worker_name_snapshot.toLowerCase().includes(q));

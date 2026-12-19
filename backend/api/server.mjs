@@ -247,6 +247,25 @@ export function createApiServer({
         return;
       }
 
+      const workerDetailMatch = pathname.match(/^\/workers\/([^/]+)$/);
+      if (req.method === 'GET' && workerDetailMatch) {
+        if (!hasPermission(claims.roleCode, 'workers:read')) return sendError(res, 403, 'FORBIDDEN', 'Insufficient permissions.', reqOrigin);
+        const detail = await repo.getWorkerDetail(orgId, workerDetailMatch[1]);
+        if (!detail) return sendError(res, 404, 'WORKER_NOT_FOUND', 'Worker not found.', reqOrigin);
+        sendJson(res, 200, detail, reqOrigin);
+        return;
+      }
+
+      if (req.method === 'PATCH' && workerDetailMatch) {
+        if (!hasPermission(claims.roleCode, 'workers:write')) return sendError(res, 403, 'FORBIDDEN', 'Insufficient permissions.', reqOrigin);
+        const body = WorkerSchema.partial().extend({ fullName: z.string().min(1).max(160) }).parse(await readBody(req));
+        const updated = await repo.updateWorker(orgId, workerDetailMatch[1], body);
+        if (!updated) return sendError(res, 404, 'WORKER_NOT_FOUND', 'Worker not found.', reqOrigin);
+        await repo.logAudit({ organizationId: orgId, actorUserId: claims.sub, actorType: 'user', action: 'worker.updated', targetType: 'worker', targetId: workerDetailMatch[1] });
+        sendJson(res, 200, updated, reqOrigin);
+        return;
+      }
+
       if (req.method === 'GET' && pathname === '/certificates') {
         if (!hasPermission(claims.roleCode, 'certificates:read')) return sendError(res, 403, 'FORBIDDEN', 'Insufficient permissions.', reqOrigin);
         const items = await repo.listCertificates(orgId, {
@@ -305,9 +324,10 @@ export function createApiServer({
 
 const isMain = process.argv[1] && import.meta.url === new URL(`file:///${process.argv[1].replace(/\\/g, '/')}`).href;
 if (isMain) {
-  const port = Number(process.env.API_PORT || 4000);
+  const port = Number(process.env.PORT || process.env.API_PORT || 4000);
+  const host = process.env.HOST || (process.env.PORT ? '0.0.0.0' : '127.0.0.1');
   const { server, repo } = createApiServer();
-  server.listen(port, '127.0.0.1', () => {
-    console.log(`SAFETYVERSE API (${repo.kind}) listening on http://127.0.0.1:${port}/api/v1`);
+  server.listen(port, host, () => {
+    console.log(`SAFETYVERSE API (${repo.kind}) listening on http://${host}:${port}/api/v1`);
   });
 }

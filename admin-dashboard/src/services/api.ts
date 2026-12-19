@@ -125,6 +125,20 @@ export const api = {
       body: JSON.stringify(input),
     }),
 
+  getWorkerDetail: (workerId: string) =>
+    request<{
+      worker: WorkerInput & { id: string };
+      progress: Array<{ moduleCode: string; moduleTitle: string; deliveryMode: string; status: string; completionPct: number; updatedAt: string }>;
+      attempts: Array<{ id: string; moduleCode: string; attemptNumber: number; serverScorePct: number | null; passedServer: boolean; validationStatus: string; completedAt: string | null }>;
+      certificates: Array<{ id: string; certificateCode: string; moduleCode: string; assessmentScorePct: number; status: string; issuedAt: string; expiresAt: string }>;
+    }>(`/workers/${workerId}`),
+
+  updateWorker: (workerId: string, input: Partial<WorkerInput> & { fullName: string }) =>
+    request<WorkerInput & { id: string }>(`/workers/${workerId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    }),
+
   listCertificates: (params: { q?: string; status?: string; page?: number; pageSize?: number }) => {
     const qs = new URLSearchParams();
     if (params.q) qs.set('q', params.q);

@@ -1,4 +1,4 @@
-import { Download, Plus, Search, Users } from 'lucide-react';
+import { Download, Eye, Plus, Search, Users } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { DataTable, type TableColumn } from '../components/DataTable';
 import { Modal } from '../components/Modal';
@@ -76,6 +76,14 @@ export function WorkersPage() {
   });
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  const [detailOpen, setDetailOpen] = useState(false);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [selectedWorkerId, setSelectedWorkerId] = useState<string | null>(null);
+  const [editForm, setEditForm] = useState<WorkerInput | null>(null);
+  const [detailData, setDetailData] = useState<Awaited<ReturnType<typeof api.getWorkerDetail>> | null>(null);
+  const [updating, setUpdating] = useState(false);
 
   const loadWorkers = useCallback(async () => {
     setLoading(true);
@@ -169,6 +177,42 @@ export function WorkersPage() {
     }
   };
 
+  const openWorkerDetail = async (workerId: string) => {
+    setSelectedWorkerId(workerId);
+    setDetailOpen(true);
+    setDetailLoading(true);
+    setDetailError(null);
+    setDetailData(null);
+    try {
+      const detail = await api.getWorkerDetail(workerId);
+      setDetailData(detail);
+      setEditForm({ ...detail.worker });
+    } catch (err) {
+      setDetailError(err instanceof ApiError ? err.message : 'Unable to load worker details.');
+    } finally {
+      setDetailLoading(false);
+    }
+  };
+
+  const handleUpdateWorker = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!selectedWorkerId || !editForm || !editForm.fullName.trim()) return;
+    setUpdating(true);
+    try {
+      await api.updateWorker(selectedWorkerId, {
+        ...editForm,
+        fullName: editForm.fullName.trim(),
+      });
+      notify(`Updated worker ${editForm.workerCode}.`, 'success');
+      setDetailOpen(false);
+      void loadWorkers();
+    } catch (err) {
+      setDetailError(err instanceof ApiError ? err.message : 'Unable to update worker.');
+    } finally {
+      setUpdating(false);
+    }
+  };
+
   const columns: TableColumn<WorkerRecord>[] = [
     {
       key: 'workerCode',
@@ -216,6 +260,17 @@ export function WorkersPage() {
       sortValue: (r) => r.employmentStatus,
       render: (r) => (
         <StatusBadge tone={WORKER_STATUS_TONE[r.employmentStatus]} label={r.employmentStatus} />
+      ),
+    },
+    {
+      key: 'actions',
+      label: 'Details',
+      align: 'right',
+      render: (r) => (
+        <Button variant="secondary" size="sm" onClick={() => void openWorkerDetail(r.id)}>
+          <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>View / Edit</span>
+        </Button>
       ),
     },
   ];
@@ -451,6 +506,161 @@ export function WorkersPage() {
           <option key={r} value={r} />
         ))}
       </datalist>
+
+      <Modal
+        open={detailOpen}
+        onClose={() => setDetailOpen(false)}
+        wide
+        title={detailData ? `${detailData.worker.fullName} (${detailData.worker.workerCode})` : 'Worker Details'}
+        subtitle="Edit profile or inspect training progress, assessment scores, and issued certificates."
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setDetailOpen(false)}>
+              {t.common.close}
+            </Button>
+            {editForm && (
+              <Button type="submit" form="edit-worker-form" variant="primary" disabled={updating}>
+                {updating ? 'Updating...' : 'Save Changes'}
+              </Button>
+            )}
+          </>
+        }
+      >
+        {detailLoading ? (
+          <LoadingState label="Loading worker history..." />
+        ) : detailError ? (
+          <ErrorBanner title="Could not load worker details" message={detailError} />
+        ) : detailData && editForm ? (
+          <div className="space-y-5">
+            <form id="edit-worker-form" onSubmit={(e) => void handleUpdateWorker(e)} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor="edit-worker-name" className="block text-xs font-semibold text-[#171C22]">
+                  Full Name *
+                </label>
+                <input
+                  id="edit-worker-name"
+                  required
+                  value={editForm.fullName}
+                  onChange={(e) => setEditForm((f) => (f ? { ...f, fullName: e.target.value } : f))}
+                  className="mt-1 min-h-9 w-full rounded-[4px] border border-[#C7CED4] px-3 text-sm"
+                />
+              </div>
+              <div>
+                <label htmlFor="edit-worker-status" className="block text-xs font-semibold text-[#171C22]">
+                  Employment Status
+                </label>
+                <select
+                  id="edit-worker-status"
+                  value={editForm.employmentStatus}
+                  onChange={(e) => setEditForm((f) => (f ? { ...f, employmentStatus: e.target.value as WorkerStatus } : f))}
+                  className="mt-1 min-h-9 w-full rounded-[4px] border border-[#C7CED4] bg-white px-3 text-sm"
+                >
+                  <option value="active">Active</option>
+                  <option value="inactive">Inactive</option>
+                  <option value="suspended">Suspended</option>
+                  <option value="archived">Archived</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="edit-worker-dept" className="block text-xs font-semibold text-[#171C22]">
+                  Department
+                </label>
+                <input
+                  id="edit-worker-dept"
+                  list="sv-departments"
+                  value={editForm.department ?? ''}
+                  onChange={(e) => setEditForm((f) => (f ? { ...f, department: e.target.value } : f))}
+                  className="mt-1 min-h-9 w-full rounded-[4px] border border-[#C7CED4] px-3 text-sm"
+                />
+              </div>
+              <div>
+                <label htmlFor="edit-worker-site" className="block text-xs font-semibold text-[#171C22]">
+                  Site Location
+                </label>
+                <input
+                  id="edit-worker-site"
+                  list="sv-sites"
+                  value={editForm.siteLocation ?? ''}
+                  onChange={(e) => setEditForm((f) => (f ? { ...f, siteLocation: e.target.value } : f))}
+                  className="mt-1 min-h-9 w-full rounded-[4px] border border-[#C7CED4] px-3 text-sm"
+                />
+              </div>
+              <div>
+                <label htmlFor="edit-worker-role" className="block text-xs font-semibold text-[#171C22]">
+                  Job Role
+                </label>
+                <input
+                  id="edit-worker-role"
+                  list="sv-roles"
+                  value={editForm.jobRole ?? ''}
+                  onChange={(e) => setEditForm((f) => (f ? { ...f, jobRole: e.target.value } : f))}
+                  className="mt-1 min-h-9 w-full rounded-[4px] border border-[#C7CED4] px-3 text-sm"
+                />
+              </div>
+              <div>
+                <label htmlFor="edit-worker-locale" className="block text-xs font-semibold text-[#171C22]">
+                  Preferred Language
+                </label>
+                <select
+                  id="edit-worker-locale"
+                  value={editForm.preferredLocale}
+                  onChange={(e) => setEditForm((f) => (f ? { ...f, preferredLocale: e.target.value as Locale } : f))}
+                  className="mt-1 min-h-9 w-full rounded-[4px] border border-[#C7CED4] bg-white px-3 text-sm"
+                >
+                  {LOCALE_OPTIONS.map((opt) => (
+                    <option key={opt.code} value={opt.code}>
+                      {opt.nativeLabel}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </form>
+
+            <div className="border-t border-[#D9DEE2] pt-4">
+              <h2 className="text-xs font-bold uppercase tracking-wide text-[#4C5661]">
+                Assessment History ({detailData.attempts.length})
+              </h2>
+              {detailData.attempts.length === 0 ? (
+                <p className="mt-1 text-xs text-[#4C5661]">No assessment attempts recorded yet.</p>
+              ) : (
+                <ul className="mt-2 space-y-2 text-xs">
+                  {detailData.attempts.map((a) => (
+                    <li key={a.id} className="flex items-center justify-between rounded-[4px] border border-[#D9DEE2] bg-[#FAF9F5] px-3 py-2">
+                      <span>
+                        <strong className="font-mono">{a.moduleCode}</strong> · Attempt #{a.attemptNumber} ({a.validationStatus})
+                      </span>
+                      <StatusBadge
+                        tone={a.passedServer ? 'success' : 'danger'}
+                        label={`${a.serverScorePct ?? 0}% (${a.passedServer ? 'PASS' : 'FAIL'})`}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <div className="border-t border-[#D9DEE2] pt-4">
+              <h2 className="text-xs font-bold uppercase tracking-wide text-[#4C5661]">
+                Certificates ({detailData.certificates.length})
+              </h2>
+              {detailData.certificates.length === 0 ? (
+                <p className="mt-1 text-xs text-[#4C5661]">No certificates issued yet.</p>
+              ) : (
+                <ul className="mt-2 space-y-2 text-xs">
+                  {detailData.certificates.map((c) => (
+                    <li key={c.id} className="flex items-center justify-between rounded-[4px] border border-[#D9DEE2] bg-[#FAF9F5] px-3 py-2">
+                      <span>
+                        <strong className="font-mono">{c.certificateCode}</strong> · {c.moduleCode} · Valid until {c.expiresAt.slice(0, 10)}
+                      </span>
+                      <StatusBadge tone={c.status === 'active' ? 'success' : 'danger'} label={c.status} />
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        ) : null}
+      </Modal>
     </div>
   );
 }
