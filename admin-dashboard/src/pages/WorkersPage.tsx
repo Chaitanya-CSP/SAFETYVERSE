@@ -22,6 +22,39 @@ const WORKER_STATUS_TONE: Record<WorkerStatus, 'success' | 'neutral' | 'warning'
   archived: 'warning',
 };
 
+const INDUSTRIAL_DEPARTMENTS = [
+  'Furnace & Smelting',
+  'Boiler & Utilities',
+  'Chemical & Solvent Storage',
+  'Confined Space Maintenance',
+  'Electrical & Substation',
+  'Mechanical Maintenance',
+  'Welding & Fabrication',
+  'Material Handling & Logistics',
+  'Fire & Emergency Response',
+];
+
+const INDUSTRIAL_SITES = [
+  'Plant A — Main Bay',
+  'Plant B — Tank Farm',
+  'Furnace Bay 1',
+  'Utility & Boiler House',
+  'Chemical Storage Yard',
+  'Substation & Switchgear Room',
+  'Loading Dock & Warehouse',
+];
+
+const INDUSTRIAL_ROLES = [
+  'Plant Operator',
+  'Maintenance Technician',
+  'Welder / Fitter',
+  'Electrician',
+  'Confined Space Entrant',
+  'Standby Safety Attendant',
+  'Shift Supervisor',
+  'Material Handler',
+];
+
 export function WorkersPage() {
   const { t, notify } = useAppContext();
   const [query, setQuery] = useState('');
@@ -259,9 +292,10 @@ export function WorkersPage() {
             <input
               id="worker-dept-filter"
               type="text"
+              list="sv-departments"
               value={departmentFilter}
               onChange={(e) => setDepartmentFilter(e.target.value)}
-              placeholder="e.g. Furnace Bay"
+              placeholder="Select or type department"
               className="mt-1 min-h-10 w-full rounded-[4px] border border-[#C7CED4] bg-white px-3 text-sm text-[#171C22]"
             />
           </div>
@@ -345,6 +379,8 @@ export function WorkersPage() {
               </label>
               <input
                 id="new-worker-dept"
+                list="sv-departments"
+                placeholder="Select or type department"
                 value={form.department ?? ''}
                 onChange={(e) => setForm((f) => ({ ...f, department: e.target.value }))}
                 className="mt-1 min-h-10 w-full rounded-[4px] border border-[#C7CED4] px-3 text-sm"
@@ -357,6 +393,8 @@ export function WorkersPage() {
               </label>
               <input
                 id="new-worker-site"
+                list="sv-sites"
+                placeholder="Select or type site"
                 value={form.siteLocation ?? ''}
                 onChange={(e) => setForm((f) => ({ ...f, siteLocation: e.target.value }))}
                 className="mt-1 min-h-10 w-full rounded-[4px] border border-[#C7CED4] px-3 text-sm"
@@ -369,6 +407,8 @@ export function WorkersPage() {
               </label>
               <input
                 id="new-worker-role"
+                list="sv-roles"
+                placeholder="Select or type job role"
                 value={form.jobRole ?? ''}
                 onChange={(e) => setForm((f) => ({ ...f, jobRole: e.target.value }))}
                 className="mt-1 min-h-10 w-full rounded-[4px] border border-[#C7CED4] px-3 text-sm"
@@ -395,6 +435,22 @@ export function WorkersPage() {
           </div>
         </form>
       </Modal>
+
+      <datalist id="sv-departments">
+        {INDUSTRIAL_DEPARTMENTS.map((d) => (
+          <option key={d} value={d} />
+        ))}
+      </datalist>
+      <datalist id="sv-sites">
+        {INDUSTRIAL_SITES.map((s) => (
+          <option key={s} value={s} />
+        ))}
+      </datalist>
+      <datalist id="sv-roles">
+        {INDUSTRIAL_ROLES.map((r) => (
+          <option key={r} value={r} />
+        ))}
+      </datalist>
     </div>
   );
 }

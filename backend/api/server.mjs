@@ -1,9 +1,10 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import http from 'node:http';
 import { z } from 'zod';
 import { hasPermission, signJwt, verifyJwt, verifyPassword } from '../authentication/auth.mjs';
-import { createLocalDatabase, writeAuditLog } from '../database/localStore.mjs';
-import { processSyncPush } from '../synchronization/syncService.mjs';
+import { createLocalDatabase } from '../database/localStore.mjs';
+import { createPgRepo } from '../database/pgRepo.mjs';
+import { createSqliteRepo } from '../database/sqliteRepo.mjs';
 
 const LoginSchema = z.object({
   email: z.string().email(),
@@ -105,10 +106,17 @@ async function readBody(req) {
 }
 
 export function createApiServer({
-  db = createLocalDatabase(),
+  db,
+  databaseUrl = process.env.DATABASE_URL,
   jwtSecret = process.env.AUTH_COOKIE_SECRET || 'dev-only-secret-change-in-prod-min-32-bytes',
   corsOrigin = process.env.CORS_ALLOWED_ORIGINS || 'http://localhost:5173',
 } = {}) {
+  const repo = db
+    ? createSqliteRepo(db)
+    : databaseUrl
+      ? createPgRepo(databaseUrl)
+      : createSqliteRepo(createLocalDatabase());
+
   const server = http.createServer(async (req, res) => {
     const reqOrigin = req.headers.origin && corsOrigin.split(',').includes(req.headers.origin)
       ? req.headers.origin
@@ -123,31 +131,25 @@ export function createApiServer({
     const pathname = url.pathname.replace(/^\/api\/v1/, '') || '/';
 
     try {
-      // Public health
       if (req.method === 'GET' && pathname === '/health') {
-        sendJson(res, 200, { status: 'ok', database: 'connected', timestamp: new Date().toISOString() }, reqOrigin);
+        await repo.healthCheck();
+        sendJson(res, 200, { status: 'ok', database: 'connected', driver: repo.kind, timestamp: new Date().toISOString() }, reqOrigin);
         return;
       }
 
-      // Public trusted public keys (NO private keys)
       if (req.method === 'GET' && pathname === '/keys/trusted') {
-        const keys = db
-          .prepare("SELECT key_id, key_scope, algorithm, public_key_spki_b64, key_fingerprint, status, valid_from, valid_until FROM trusted_public_keys WHERE status = 'active'")
-          .all();
-        sendJson(res, 200, { items: keys }, reqOrigin);
+        sendJson(res, 200, { items: await repo.getTrustedKeys() }, reqOrigin);
         return;
       }
 
-      // Public certificate verify
       const verifyMatch = pathname.match(/^\/certificates\/([^/]+)\/verify$/);
       if (req.method === 'GET' && verifyMatch) {
-        const code = decodeURIComponent(verifyMatch[1]);
-        const cert = db.prepare('SELECT * FROM certificates WHERE certificate_code = ? LIMIT 1').get(code);
-        if (!cert) {
+        const result = await repo.verifyCertificate(decodeURIComponent(verifyMatch[1]));
+        if (!result) {
           sendError(res, 404, 'CERTIFICATE_NOT_FOUND', 'Certificate code not found.', reqOrigin);
           return;
         }
-        const rev = db.prepare('SELECT reason_code, revoked_at FROM revoked_certificates WHERE certificate_id = ? LIMIT 1').get(cert.id);
+        const { cert, rev } = result;
         const isExpired = Date.parse(cert.expires_at) <= Date.now();
         const effectiveStatus = rev ? 'revoked' : isExpired ? 'expired' : cert.status;
 
@@ -158,25 +160,19 @@ export function createApiServer({
           workerName: cert.worker_name_snapshot,
           moduleCode: cert.module_code,
           moduleTitle: cert.module_title_snapshot,
-          assessmentScorePct: cert.assessment_score_pct,
+          assessmentScorePct: Number(cert.assessment_score_pct),
           issuedAt: cert.issued_at,
           expiresAt: cert.expires_at,
-          revocation: rev ?? null,
+          revocation: rev,
         }, reqOrigin);
         return;
       }
 
-      // Auth Login
       if (req.method === 'POST' && pathname === '/auth/login') {
         const body = LoginSchema.parse(await readBody(req));
-        const user = db.prepare('SELECT * FROM users WHERE email = ? AND is_active = 1 LIMIT 1').get(body.email.toLowerCase());
+        const user = await repo.findUserByEmail(body.email);
         if (!user || !verifyPassword(body.password, user.password_hash)) {
-          writeAuditLog(db, {
-            actorType: 'system',
-            action: 'auth.login_failed',
-            targetType: 'user',
-            targetId: body.email,
-          });
+          await repo.logAudit({ actorType: 'system', action: 'auth.login_failed', targetType: 'user', targetId: body.email });
           sendError(res, 401, 'INVALID_CREDENTIALS', 'Invalid email or password.', reqOrigin);
           return;
         }
@@ -189,13 +185,7 @@ export function createApiServer({
         sendJson(res, 200, {
           accessToken,
           expiresIn: 900,
-          user: {
-            id: user.id,
-            email: user.email,
-            fullName: user.full_name,
-            roleCode: user.role_code,
-            organizationId: user.organization_id,
-          },
+          user: { id: user.id, email: user.email, fullName: user.full_name, roleCode: user.role_code, organizationId: user.organization_id },
         }, reqOrigin);
         return;
       }
@@ -205,32 +195,22 @@ export function createApiServer({
         return;
       }
 
-      // Device Sync Push / Pull (authenticated via active registered deviceCode)
       if (req.method === 'POST' && pathname === '/sync/push') {
         const parsed = SyncPushSchema.parse(await readBody(req));
-        const device = db
-          .prepare("SELECT * FROM signing_devices WHERE device_code = ? AND status = 'active' LIMIT 1")
-          .get(parsed.deviceCode);
+        const device = await repo.getActiveDevice(parsed.deviceCode);
         if (!device) {
           sendError(res, 401, 'DEVICE_NOT_ACTIVE', 'Signing device is not registered or active.', reqOrigin);
           return;
         }
-        const syncRes = await processSyncPush({ db, device, events: parsed.events });
-        sendJson(res, 200, syncRes, reqOrigin);
+        sendJson(res, 200, await repo.syncPush({ device, events: parsed.events }), reqOrigin);
         return;
       }
 
       if (req.method === 'GET' && pathname === '/sync/pull') {
-        const keys = db
-          .prepare("SELECT key_id, key_scope, algorithm, public_key_spki_b64, status, valid_from, valid_until FROM trusted_public_keys WHERE status = 'active'")
-          .all();
-        const revocations = db.prepare('SELECT certificate_code, reason_code, revoked_at FROM revoked_certificates').all();
-        const modules = db.prepare('SELECT code, module_number, default_title, passing_score_pct, cert_validity_days, status FROM training_modules').all();
-        sendJson(res, 200, { serverTime: new Date().toISOString(), modules, trustedKeys: keys, revokedCertificates: revocations }, reqOrigin);
+        sendJson(res, 200, await repo.syncPull(), reqOrigin);
         return;
       }
 
-      // All remaining endpoints require valid Bearer JWT
       const authHeader = req.headers.authorization || '';
       const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
       const claims = verifyJwt(token, jwtSecret);
@@ -238,237 +218,74 @@ export function createApiServer({
         sendError(res, 401, 'UNAUTHORIZED', 'Valid authentication token required.', reqOrigin);
         return;
       }
-
       const orgId = claims.organizationId;
 
       if (req.method === 'GET' && pathname === '/dashboard/overview') {
-        if (!hasPermission(claims.roleCode, 'analytics:read')) {
-          sendError(res, 403, 'FORBIDDEN', 'Insufficient permissions.', reqOrigin);
-          return;
-        }
-
-        const totalWorkers = db.prepare('SELECT COUNT(*) AS c FROM workers WHERE organization_id = ?').get(orgId).c;
-        const activeWorkers = db.prepare("SELECT COUNT(*) AS c FROM workers WHERE organization_id = ? AND employment_status = 'active'").get(orgId).c;
-        const completedTrainings = db.prepare("SELECT COUNT(*) AS c FROM training_progress WHERE organization_id = ? AND status IN ('module_completed', 'certified')").get(orgId).c;
-        const pendingTrainings = db.prepare("SELECT COUNT(*) AS c FROM training_progress WHERE organization_id = ? AND status = 'in_progress'").get(orgId).c;
-
-        const attemptTotals = db.prepare('SELECT COUNT(*) AS total, SUM(CASE WHEN passed_server = 1 THEN 1 ELSE 0 END) AS passes FROM assessment_attempts WHERE organization_id = ?').get(orgId);
-        const passRatePct = attemptTotals.total > 0 ? Math.round((attemptTotals.passes / attemptTotals.total) * 1000) / 10 : null;
-
-        const soonIso = new Date(Date.now() + 30 * 86400 * 1000).toISOString();
-        const expiringCertificates = db.prepare("SELECT COUNT(*) AS c FROM certificates WHERE organization_id = ? AND status = 'active' AND expires_at <= ?").get(orgId, soonIso).c;
-        const revokedCertificates = db.prepare("SELECT COUNT(*) AS c FROM certificates WHERE organization_id = ? AND status = 'revoked'").get(orgId).c;
-
-        sendJson(res, 200, {
-          totalWorkers,
-          activeWorkers,
-          completedTrainings,
-          pendingTrainings,
-          passRatePct,
-          expiringCertificates,
-          revokedCertificates,
-          monthlyTrend: [],
-        }, reqOrigin);
+        if (!hasPermission(claims.roleCode, 'analytics:read')) return sendError(res, 403, 'FORBIDDEN', 'Insufficient permissions.', reqOrigin);
+        sendJson(res, 200, await repo.getDashboardOverview(orgId), reqOrigin);
         return;
       }
 
       if (req.method === 'GET' && pathname === '/workers') {
-        if (!hasPermission(claims.roleCode, 'workers:read')) {
-          sendError(res, 403, 'FORBIDDEN', 'Insufficient permissions.', reqOrigin);
-          return;
-        }
-        const q = (url.searchParams.get('q') || '').trim().toLowerCase();
-        const status = url.searchParams.get('status') || '';
-        const dept = (url.searchParams.get('department') || '').trim().toLowerCase();
-
-        let rows = db.prepare('SELECT * FROM workers WHERE organization_id = ? ORDER BY created_at DESC').all(orgId);
-        if (q) rows = rows.filter((r) => r.worker_code.toLowerCase().includes(q) || r.full_name.toLowerCase().includes(q));
-        if (status) rows = rows.filter((r) => r.employment_status === status);
-        if (dept) rows = rows.filter((r) => (r.department || '').toLowerCase().includes(dept));
-
-        const items = rows.map((w) => ({
-          id: w.id,
-          workerCode: w.worker_code,
-          fullName: w.full_name,
-          department: w.department,
-          siteLocation: w.site_location,
-          jobRole: w.job_role,
-          preferredLocale: w.preferred_locale,
-          employmentStatus: w.employment_status,
-          completedModulesCount: db.prepare("SELECT COUNT(*) AS c FROM training_progress WHERE worker_id = ? AND status IN ('module_completed', 'certified')").get(w.id).c,
-          pendingAssessmentsCount: db.prepare("SELECT COUNT(*) AS c FROM training_progress WHERE worker_id = ? AND status = 'module_completed'").get(w.id).c,
-          lastActivityAt: w.updated_at,
-        }));
-
+        if (!hasPermission(claims.roleCode, 'workers:read')) return sendError(res, 403, 'FORBIDDEN', 'Insufficient permissions.', reqOrigin);
+        const items = await repo.listWorkers(orgId, {
+          q: (url.searchParams.get('q') || '').trim().toLowerCase(),
+          status: url.searchParams.get('status') || '',
+          dept: (url.searchParams.get('department') || '').trim().toLowerCase(),
+        });
         sendJson(res, 200, { items, total: items.length, page: 1, pageSize: 25 }, reqOrigin);
         return;
       }
 
       if (req.method === 'POST' && pathname === '/workers') {
-        if (!hasPermission(claims.roleCode, 'workers:write')) {
-          sendError(res, 403, 'FORBIDDEN', 'Insufficient permissions.', reqOrigin);
-          return;
-        }
+        if (!hasPermission(claims.roleCode, 'workers:write')) return sendError(res, 403, 'FORBIDDEN', 'Insufficient permissions.', reqOrigin);
         const body = WorkerSchema.parse(await readBody(req));
-        const dup = db.prepare('SELECT id FROM workers WHERE organization_id = ? AND worker_code = ?').get(orgId, body.workerCode);
-        if (dup) {
-          sendError(res, 409, 'DUPLICATE_WORKER_CODE', 'Worker code already exists in this organization.', reqOrigin);
-          return;
-        }
-        const id = randomUUID();
-        const now = new Date().toISOString();
-        db.prepare(`
-          INSERT INTO workers (id, organization_id, worker_code, full_name, department, site_location, job_role, preferred_locale, employment_status, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(id, orgId, body.workerCode, body.fullName, body.department ?? null, body.siteLocation ?? null, body.jobRole ?? null, body.preferredLocale, body.employmentStatus, now, now);
-
-        writeAuditLog(db, {
-          organizationId: orgId,
-          actorUserId: claims.sub,
-          actorType: 'user',
-          action: 'worker.created',
-          targetType: 'worker',
-          targetId: id,
-          metadata: { workerCode: body.workerCode },
-        });
-        sendJson(res, 201, { id, ...body, completedModulesCount: 0, pendingAssessmentsCount: 0, lastActivityAt: now }, reqOrigin);
+        const created = await repo.createWorker(orgId, body);
+        if (created.conflict) return sendError(res, 409, 'DUPLICATE_WORKER_CODE', 'Worker code already exists in this organization.', reqOrigin);
+        await repo.logAudit({ organizationId: orgId, actorUserId: claims.sub, actorType: 'user', action: 'worker.created', targetType: 'worker', targetId: created.worker.id, metadata: { workerCode: body.workerCode } });
+        sendJson(res, 201, created.worker, reqOrigin);
         return;
       }
 
       if (req.method === 'GET' && pathname === '/certificates') {
-        if (!hasPermission(claims.roleCode, 'certificates:read')) {
-          sendError(res, 403, 'FORBIDDEN', 'Insufficient permissions.', reqOrigin);
-          return;
-        }
-        const q = (url.searchParams.get('q') || '').trim().toLowerCase();
-        const status = url.searchParams.get('status') || '';
-        let rows = db.prepare('SELECT * FROM certificates WHERE organization_id = ? ORDER BY issued_at DESC').all(orgId);
-        if (q) rows = rows.filter((c) => c.certificate_code.toLowerCase().includes(q) || c.worker_code_snapshot.toLowerCase().includes(q) || c.worker_name_snapshot.toLowerCase().includes(q));
-        if (status) rows = rows.filter((c) => c.status === status);
-
-        const items = rows.map((c) => ({
-          id: c.id,
-          certificateCode: c.certificate_code,
-          workerCode: c.worker_code_snapshot,
-          workerName: c.worker_name_snapshot,
-          orgName: c.org_name_snapshot,
-          moduleCode: c.module_code,
-          moduleTitle: c.module_title_snapshot,
-          assessmentScorePct: c.assessment_score_pct,
-          localeIssued: c.locale_issued,
-          issuedAt: c.issued_at,
-          expiresAt: c.expires_at,
-          signatureAlgorithm: c.signature_algorithm,
-          issuanceOrigin: c.issuance_origin,
-          status: c.status,
-        }));
+        if (!hasPermission(claims.roleCode, 'certificates:read')) return sendError(res, 403, 'FORBIDDEN', 'Insufficient permissions.', reqOrigin);
+        const items = await repo.listCertificates(orgId, {
+          q: (url.searchParams.get('q') || '').trim().toLowerCase(),
+          status: url.searchParams.get('status') || '',
+        });
         sendJson(res, 200, { items, total: items.length, page: 1, pageSize: 25 }, reqOrigin);
         return;
       }
 
       const revokeMatch = pathname.match(/^\/certificates\/([^/]+)\/revoke$/);
       if (req.method === 'POST' && revokeMatch) {
-        if (!hasPermission(claims.roleCode, 'certificates:revoke')) {
-          sendError(res, 403, 'FORBIDDEN', 'Role lacks certificates:revoke permission.', reqOrigin);
-          return;
-        }
+        if (!hasPermission(claims.roleCode, 'certificates:revoke')) return sendError(res, 403, 'FORBIDDEN', 'Role lacks certificates:revoke permission.', reqOrigin);
         const certId = revokeMatch[1];
         const body = RevokeSchema.parse(await readBody(req));
-        const cert = db.prepare('SELECT * FROM certificates WHERE id = ? AND organization_id = ? LIMIT 1').get(certId, orgId);
-        if (!cert) {
-          sendError(res, 404, 'CERTIFICATE_NOT_FOUND', 'Certificate not found.', reqOrigin);
-          return;
-        }
-        if (cert.status === 'revoked') {
-          sendError(res, 409, 'CERTIFICATE_ALREADY_REVOKED', 'Certificate is already revoked.', reqOrigin);
-          return;
-        }
-
-        const now = new Date().toISOString();
-        db.prepare("UPDATE certificates SET status = 'revoked' WHERE id = ?").run(certId);
-        db.prepare(`
-          INSERT INTO revoked_certificates (id, certificate_id, certificate_code, reason_code, reason_details, revoked_by, revoked_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?)
-        `).run(randomUUID(), certId, cert.certificate_code, body.reasonCode, body.reasonDetails ?? null, claims.sub, now);
-
-        writeAuditLog(db, {
-          organizationId: orgId,
-          actorUserId: claims.sub,
-          actorType: 'user',
-          action: 'cert.revoked',
-          targetType: 'certificate',
-          targetId: certId,
-          metadata: { certificateCode: cert.certificate_code, reasonCode: body.reasonCode },
-        });
+        const revRes = await repo.revokeCertificate(orgId, certId, claims.sub, body.reasonCode, body.reasonDetails);
+        if (revRes.notFound) return sendError(res, 404, 'CERTIFICATE_NOT_FOUND', 'Certificate not found.', reqOrigin);
+        if (revRes.alreadyRevoked) return sendError(res, 409, 'CERTIFICATE_ALREADY_REVOKED', 'Certificate is already revoked.', reqOrigin);
+        await repo.logAudit({ organizationId: orgId, actorUserId: claims.sub, actorType: 'user', action: 'cert.revoked', targetType: 'certificate', targetId: certId, metadata: { certificateCode: revRes.certificateCode, reasonCode: body.reasonCode } });
         sendJson(res, 200, { status: 'revoked' }, reqOrigin);
         return;
       }
 
       if (req.method === 'POST' && pathname === '/devices/register') {
-        if (!hasPermission(claims.roleCode, 'devices:manage')) {
-          sendError(res, 403, 'FORBIDDEN', 'Insufficient permissions.', reqOrigin);
-          return;
-        }
+        if (!hasPermission(claims.roleCode, 'devices:manage')) return sendError(res, 403, 'FORBIDDEN', 'Insufficient permissions.', reqOrigin);
         const body = DeviceRegisterSchema.parse(await readBody(req));
-        const devId = randomUUID();
-        const keyId = `dev-${devId.slice(0, 8)}`;
-        const now = new Date().toISOString();
-        const until = new Date(Date.now() + 730 * 86400 * 1000).toISOString();
-        const fingerprint = createHash('sha256').update(Buffer.from(body.publicKeySpkiB64, 'base64')).digest('hex');
-
-        db.prepare(`
-          INSERT INTO signing_devices (id, organization_id, device_code, device_label, os_version, arcore_supported, status, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, 'active', ?)
-        `).run(devId, orgId, body.deviceCode, body.deviceLabel ?? null, body.osVersion ?? null, body.arcoreSupported ? 1 : 0, now);
-
-        db.prepare(`
-          INSERT INTO trusted_public_keys (id, key_id, organization_id, signing_device_id, key_scope, algorithm, public_key_spki_b64, key_fingerprint, status, valid_from, valid_until)
-          VALUES (?, ?, ?, ?, 'device_issuer', ?, ?, ?, 'active', ?, ?)
-        `).run(randomUUID(), keyId, orgId, devId, body.algorithm, body.publicKeySpkiB64, fingerprint, now, until);
-
-        sendJson(res, 201, { deviceId: devId, keyId, status: 'active' }, reqOrigin);
+        sendJson(res, 201, await repo.registerDevice(orgId, body), reqOrigin);
         return;
       }
 
       if (req.method === 'GET' && pathname === '/training/analytics') {
-        if (!hasPermission(claims.roleCode, 'analytics:read')) {
-          sendError(res, 403, 'FORBIDDEN', 'Insufficient permissions.', reqOrigin);
-          return;
-        }
-        const attempts = db.prepare('SELECT passed_server, competency_breakdown FROM assessment_attempts WHERE organization_id = ?').all(orgId);
-        const passCount = attempts.filter((a) => a.passed_server === 1).length;
-        const failCount = attempts.length - passCount;
-
-        sendJson(res, 200, {
-          completionRatePct: null,
-          passCount,
-          failCount,
-          byModule: [],
-          competencyGaps: [],
-          certificateExpiryBuckets: [],
-        }, reqOrigin);
+        if (!hasPermission(claims.roleCode, 'analytics:read')) return sendError(res, 403, 'FORBIDDEN', 'Insufficient permissions.', reqOrigin);
+        sendJson(res, 200, await repo.getAnalytics(orgId), reqOrigin);
         return;
       }
 
       if (req.method === 'GET' && pathname === '/audit-logs') {
-        if (!hasPermission(claims.roleCode, 'audit:read')) {
-          sendError(res, 403, 'FORBIDDEN', 'Insufficient permissions.', reqOrigin);
-          return;
-        }
-        const actionFilter = (url.searchParams.get('action') || '').trim().toLowerCase();
-        let rows = db.prepare('SELECT * FROM audit_logs WHERE organization_id = ? OR organization_id IS NULL ORDER BY created_at DESC LIMIT 100').all(orgId);
-        if (actionFilter) rows = rows.filter((r) => r.action.toLowerCase().includes(actionFilter));
-
-        const items = rows.map((r) => ({
-          id: r.id,
-          actorType: r.actor_type,
-          actorLabel: r.actor_user_id ?? r.actor_device_id ?? 'system',
-          action: r.action,
-          targetType: r.target_type,
-          targetId: r.target_id,
-          createdAt: r.created_at,
-          metadata: JSON.parse(r.metadata || '{}'),
-        }));
+        if (!hasPermission(claims.roleCode, 'audit:read')) return sendError(res, 403, 'FORBIDDEN', 'Insufficient permissions.', reqOrigin);
+        const items = await repo.listAuditLogs(orgId, (url.searchParams.get('action') || '').trim().toLowerCase());
         sendJson(res, 200, { items, total: items.length, page: 1, pageSize: 25 }, reqOrigin);
         return;
       }
@@ -483,14 +300,14 @@ export function createApiServer({
     }
   });
 
-  return { server, db };
+  return { server, repo };
 }
 
 const isMain = process.argv[1] && import.meta.url === new URL(`file:///${process.argv[1].replace(/\\/g, '/')}`).href;
 if (isMain) {
   const port = Number(process.env.API_PORT || 4000);
-  const { server } = createApiServer();
+  const { server, repo } = createApiServer();
   server.listen(port, '127.0.0.1', () => {
-    console.log(`SAFETYVERSE API listening on http://127.0.0.1:${port}/api/v1`);
+    console.log(`SAFETYVERSE API (${repo.kind}) listening on http://127.0.0.1:${port}/api/v1`);
   });
 }

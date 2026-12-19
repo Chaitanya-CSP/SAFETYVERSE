@@ -233,6 +233,16 @@ export function DashboardLayout() {
               </button>
             </div>
 
+            {!user && (
+              <Link
+                to="/login"
+                className="inline-flex min-h-8 items-center gap-1.5 rounded-[4px] border border-[#D97719] bg-[#F28C28] px-3 text-xs font-semibold text-[#171C22] no-underline hover:bg-[#D97719] hover:text-white"
+              >
+                <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{t.nav.signIn}</span>
+              </Link>
+            )}
+
             <div className="flex items-center gap-1.5">
               <Globe className="hidden h-4 w-4 text-[#526C80] sm:inline" aria-hidden="true" />
               <label htmlFor="header-locale" className="sr-only">
