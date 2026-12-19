@@ -266,6 +266,20 @@ export function createPgRepo(connectionString) {
       const att = (await pool.query("SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE passed_server = TRUE)::int AS passes FROM assessment_attempts WHERE organization_id = $1", [orgId])).rows[0];
       const cert = (await pool.query("SELECT COUNT(*) FILTER (WHERE status='active' AND expires_at <= NOW() + INTERVAL '30 days')::int AS expiring, COUNT(*) FILTER (WHERE status='revoked')::int AS revoked FROM certificates WHERE organization_id = $1", [orgId])).rows[0];
 
+      const trendRows = (
+        await pool.query(
+          `SELECT TO_CHAR(DATE_TRUNC('month', completed_at), 'YYYY-MM') AS month,
+                  COUNT(*)::int AS completions,
+                  COUNT(*) FILTER (WHERE passed_server = TRUE)::int AS passes,
+                  COUNT(*) FILTER (WHERE passed_server = FALSE)::int AS fails
+           FROM assessment_attempts
+           WHERE organization_id = $1 AND completed_at IS NOT NULL
+           GROUP BY 1
+           ORDER BY 1 ASC`,
+          [orgId],
+        )
+      ).rows;
+
       return {
         totalWorkers: w.total,
         activeWorkers: w.active,
@@ -274,7 +288,7 @@ export function createPgRepo(connectionString) {
         passRatePct: att.total > 0 ? Math.round((att.passes / att.total) * 1000) / 10 : null,
         expiringCertificates: cert.expiring,
         revokedCertificates: cert.revoked,
-        monthlyTrend: [],
+        monthlyTrend: trendRows,
       };
     },
 
@@ -385,8 +399,81 @@ export function createPgRepo(connectionString) {
     },
 
     getAnalytics: async (orgId) => {
-      const att = (await pool.query("SELECT COUNT(*) FILTER (WHERE passed_server = TRUE)::int AS pass_cnt, COUNT(*) FILTER (WHERE passed_server = FALSE)::int AS fail_cnt FROM assessment_attempts WHERE organization_id = $1", [orgId])).rows[0];
-      return { completionRatePct: null, passCount: att.pass_cnt, failCount: att.fail_cnt, byModule: [], competencyGaps: [], certificateExpiryBuckets: [] };
+      const attRows = (
+        await pool.query(
+          'SELECT passed_server, competency_breakdown FROM assessment_attempts WHERE organization_id = $1',
+          [orgId],
+        )
+      ).rows;
+      const passCount = attRows.filter((a) => a.passed_server === true).length;
+      const failCount = attRows.length - passCount;
+
+      const byModule = (
+        await pool.query(
+          `SELECT tm.code AS "moduleCode",
+                  tm.default_title AS "moduleTitle",
+                  COUNT(*) FILTER (WHERE tp.status IN ('module_completed','certified'))::int AS completed,
+                  COUNT(*) FILTER (WHERE tp.status = 'in_progress')::int AS "inProgress",
+                  ROUND(AVG(aa.server_score_pct), 1)::float AS "avgScorePct"
+           FROM training_modules tm
+           LEFT JOIN training_progress tp ON tp.module_id = tm.id AND tp.organization_id = $1
+           LEFT JOIN assessment_attempts aa ON aa.module_id = tm.id AND aa.organization_id = $1
+           GROUP BY tm.id, tm.code, tm.default_title, tm.module_number
+           ORDER BY tm.module_number ASC`,
+          [orgId],
+        )
+      ).rows;
+
+      const compTotals = {
+        hazard_recognition: { sum: 0, count: 0 },
+        ppe_selection: { sum: 0, count: 0 },
+        procedure_sequencing: { sum: 0, count: 0 },
+      };
+      for (const row of attRows) {
+        const cb = row.competency_breakdown || {};
+        for (const key of Object.keys(compTotals)) {
+          if (typeof cb[key] === 'number') {
+            compTotals[key].sum += cb[key];
+            compTotals[key].count += 1;
+          }
+        }
+      }
+      const competencyGaps = Object.entries(compTotals)
+        .filter(([, v]) => v.count > 0)
+        .map(([competency, v]) => ({
+          competency,
+          accuracyPct: Math.round((v.sum / v.count) * 10) / 10,
+        }));
+
+      const expRow = (
+        await pool.query(
+          `SELECT
+             COUNT(*) FILTER (WHERE expires_at <= NOW() + INTERVAL '30 days')::int AS d30,
+             COUNT(*) FILTER (WHERE expires_at > NOW() + INTERVAL '30 days' AND expires_at <= NOW() + INTERVAL '90 days')::int AS d90,
+             COUNT(*) FILTER (WHERE expires_at > NOW() + INTERVAL '90 days')::int AS d90plus
+           FROM certificates
+           WHERE organization_id = $1 AND status = 'active'`,
+          [orgId],
+        )
+      ).rows[0];
+
+      const certificateExpiryBuckets =
+        expRow.d30 + expRow.d90 + expRow.d90plus > 0
+          ? [
+              { bucket: '≤ 30 days', count: expRow.d30 },
+              { bucket: '31–90 days', count: expRow.d90 },
+              { bucket: '> 90 days', count: expRow.d90plus },
+            ]
+          : [];
+
+      return {
+        completionRatePct: null,
+        passCount,
+        failCount,
+        byModule,
+        competencyGaps,
+        certificateExpiryBuckets,
+      };
     },
 
     listAuditLogs: async (orgId, actionFilter) => {

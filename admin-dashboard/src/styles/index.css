@@ -119,6 +119,10 @@ dialog[data-size="wide"]:modal {
 }
 
 @media print {
+  @page {
+    size: A4 landscape;
+    margin: 10mm;
+  }
   .no-print {
     display: none !important;
   }
@@ -130,6 +134,7 @@ dialog[data-size="wide"]:modal {
     box-shadow: none;
     border: none;
     max-width: 100%;
+    width: 100%;
   }
 }
 

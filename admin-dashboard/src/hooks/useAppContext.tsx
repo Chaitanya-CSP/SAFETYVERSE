@@ -71,7 +71,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
     typeof navigator !== 'undefined' ? navigator.onLine : true,
   );
   const [apiStatus, setApiStatus] = useState<'checking' | 'connected' | 'unreachable'>('checking');
-  const [user, setUserState] = useState<AuthUser | null>(null);
+  const [user, setUserState] = useState<AuthUser | null>(() => {
+    try {
+      const token = sessionStorage.getItem('sv_access_token');
+      const rawUser = sessionStorage.getItem('sv_user');
+      if (token && rawUser) return JSON.parse(rawUser) as AuthUser;
+    } catch {
+      // ignore
+    }
+    return null;
+  });
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   useEffect(() => {
@@ -141,8 +150,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const setUser = useCallback((nextUser: AuthUser | null, token?: string | null) => {
     setUserState(nextUser);
+    try {
+      if (nextUser) sessionStorage.setItem('sv_user', JSON.stringify(nextUser));
+      else sessionStorage.removeItem('sv_user');
+    } catch {
+      // ignore
+    }
     if (token !== undefined) setStoredToken(token);
   }, []);
+
+  useEffect(() => {
+    const onUnauthorized = () => {
+      setUser(null, null);
+    };
+    window.addEventListener('sv:unauthorized', onUnauthorized);
+    return () => window.removeEventListener('sv:unauthorized', onUnauthorized);
+  }, [setUser]);
 
   const signOut = useCallback(async () => {
     try {

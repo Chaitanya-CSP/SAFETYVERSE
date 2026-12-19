@@ -81,6 +81,10 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     } catch {
       // keep default error text
     }
+    if (response.status === 401 && path !== '/auth/login') {
+      setStoredToken(null);
+      window.dispatchEvent(new CustomEvent('sv:unauthorized'));
+    }
     throw new ApiError(message, response.status, code);
   }
 
