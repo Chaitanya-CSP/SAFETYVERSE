@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { scoreAssessmentAttempt } from '../assessments/engine.mjs';
-import { sha256Hex, verifyCertificateOffline } from '../certification/sv1Crypto.mjs';
+import { generateSigningKeyPair, sha256Hex, signCertificatePayload, verifyCertificateOffline } from '../certification/sv1Crypto.mjs';
 
 const { Pool } = pg;
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -413,6 +413,108 @@ export function createPgRepo(connectionString) {
         preferredLocale: w.preferred_locale,
         employmentStatus: w.employment_status,
       };
+    },
+
+    submitWebAssessment: async (orgId, userId, { workerId, moduleCode, localeUsed, rawResponses }) => {
+      const bank = QUESTION_BANKS.modules[moduleCode];
+      if (!bank) throw { code: 'UNKNOWN_MODULE', message: `Unknown module ${moduleCode}` };
+
+      const wRes = await pool.query('SELECT * FROM workers WHERE id = $1 AND organization_id = $2 LIMIT 1', [workerId, orgId]);
+      if (wRes.rows.length === 0) return null;
+      const worker = wRes.rows[0];
+
+      const modRes = await pool.query('SELECT * FROM training_modules WHERE code = $1 LIMIT 1', [moduleCode]);
+      const mod = modRes.rows[0];
+      const orgRes = await pool.query('SELECT * FROM organizations WHERE id = $1 LIMIT 1', [orgId]);
+      const org = orgRes.rows[0];
+
+      let assessRes = await pool.query('SELECT id FROM assessments WHERE module_id = $1 AND is_active = TRUE LIMIT 1', [mod.id]);
+      let assessmentId = assessRes.rows[0]?.id;
+      if (!assessmentId) {
+        assessmentId = (await pool.query('INSERT INTO assessments (module_id, version) VALUES ($1, 1) RETURNING id', [mod.id])).rows[0].id;
+      }
+
+      const prevAtt = (await pool.query('SELECT COALESCE(MAX(attempt_number), 0)::int AS max_num FROM assessment_attempts WHERE worker_id = $1 AND module_id = $2', [workerId, mod.id])).rows[0].max_num;
+      const evalRes = scoreAssessmentAttempt({ moduleBank: bank, responses: rawResponses, locale: localeUsed, moduleCompleted: true });
+      const attemptId = randomUUID();
+      const now = new Date().toISOString();
+
+      await pool.query(
+        `INSERT INTO assessment_attempts (
+          id, worker_id, organization_id, module_id, assessment_id, attempt_number,
+          shuffle_seed, locale_used, raw_responses, client_score_pct, server_score_pct,
+          correct_count, incorrect_count, competency_breakdown, passed_client, passed_server,
+          validation_status, started_at, completed_at, duration_seconds, synced_at
+        ) VALUES ($1,$2,$3,$4,$5,$6,'web-portal',$7,$8::jsonb,$9,$10,$11,$12,$13::jsonb,$14,$15,'verified',NOW(),NOW(),60,NOW())`,
+        [
+          attemptId, workerId, orgId, mod.id, assessmentId, prevAtt + 1,
+          localeUsed, JSON.stringify(rawResponses), evalRes.scorePct, evalRes.scorePct,
+          evalRes.correctCount, evalRes.incorrectCount, JSON.stringify(evalRes.competencyBreakdown),
+          evalRes.passed, evalRes.passed,
+        ],
+      );
+
+      const nextStatus = evalRes.passed ? 'certified' : 'in_progress';
+      await pool.query(
+        `INSERT INTO training_progress (worker_id, organization_id, module_id, delivery_mode, status, completion_pct, completed_steps, best_score_pct, last_attempt_id, started_at, completed_at, client_updated_at)
+         VALUES ($1,$2,$3,'fallback_3d',$4,$5,'["web_assessment"]'::jsonb,$6,$7,NOW(),$8,NOW())
+         ON CONFLICT (worker_id, module_id) DO UPDATE SET
+           status = CASE WHEN training_progress.status = 'certified' THEN 'certified' ELSE EXCLUDED.status END,
+           completion_pct = GREATEST(training_progress.completion_pct, EXCLUDED.completion_pct),
+           best_score_pct = GREATEST(COALESCE(training_progress.best_score_pct, 0), EXCLUDED.best_score_pct),
+           last_attempt_id = EXCLUDED.last_attempt_id,
+           completed_at = COALESCE(training_progress.completed_at, EXCLUDED.completed_at),
+           client_updated_at = NOW()`,
+        [workerId, orgId, mod.id, nextStatus, evalRes.passed ? 100 : 75, evalRes.scorePct, attemptId, evalRes.passed ? now : null],
+      );
+
+      let certificate = null;
+      if (evalRes.passed) {
+        const kp = await generateSigningKeyPair('ES256');
+        const keyId = `web-${randomUUID().slice(0, 8)}`;
+        const until = new Date(Date.now() + mod.cert_validity_days * 86400 * 1000).toISOString();
+        await pool.query(
+          `INSERT INTO trusted_public_keys (key_id, organization_id, key_scope, algorithm, public_key_spki_b64, key_fingerprint, status, valid_from, valid_until)
+           VALUES ($1,$2,'root_issuer','ES256',$3,$4,'active',NOW(),$5)`,
+          [keyId, orgId, kp.publicKeySpkiB64, kp.fingerprint, until],
+        );
+        const certCode = `SV-2026-${randomUUID().slice(0, 6).toUpperCase()}`;
+        const signed = await signCertificatePayload({
+          ver: 1, alg: 'ES256', kid: keyId, cid: certCode,
+          wid: worker.worker_code, wnm: worker.full_name, org: org.code,
+          iss: 'safetyverse-web-portal', mod: moduleCode, scr: evalRes.scorePct,
+          loc: localeUsed, iat: now.slice(0, 19) + 'Z', exp: until.slice(0, 19) + 'Z',
+          ori: 'online_server',
+        }, kp.privateKey);
+        const [, , sigB64Url] = signed.envelope.split('.');
+        await pool.query(
+          `INSERT INTO certificates (
+            certificate_code, organization_id, worker_id, module_id, attempt_id,
+            trusted_key_id, issuer_identity, worker_name_snapshot, worker_code_snapshot,
+            org_name_snapshot, module_title_snapshot, assessment_score_pct, locale_issued,
+            issued_at, expires_at, signature_algorithm, signed_payload_canonical,
+            signature_b64url, payload_sha256, issuance_origin, status
+          ) VALUES ($1,$2,$3,$4,$5,$6,'safetyverse-web-portal',$7,$8,$9,$10,$11,$12,NOW(),$13,'ES256',$14,$15,$16,'online_server','active')`,
+          [
+            certCode, orgId, workerId, mod.id, attemptId, keyId,
+            worker.full_name, worker.worker_code, org.name, mod.default_title,
+            evalRes.scorePct, localeUsed, until, signed.canonicalJson, sigB64Url, signed.payloadSha256,
+          ],
+        );
+        certificate = { certificateCode: certCode, envelope: signed.envelope, publicKeySpkiB64: kp.publicKeySpkiB64 };
+      }
+
+      await logAudit({
+        organizationId: orgId,
+        actorUserId: userId,
+        actorType: 'user',
+        action: 'assessment.submitted_web',
+        targetType: 'worker',
+        targetId: workerId,
+        metadata: { moduleCode, scorePct: evalRes.scorePct, passed: evalRes.passed, certificateCode: certificate?.certificateCode ?? null },
+      });
+
+      return { evaluation: evalRes, certificate };
     },
 
     listCertificates: async (orgId, { q, status }) => {

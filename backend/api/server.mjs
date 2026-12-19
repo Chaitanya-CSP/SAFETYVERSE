@@ -303,6 +303,21 @@ export function createApiServer({
         return;
       }
 
+      if (req.method === 'POST' && pathname === '/assessments/submit') {
+        if (!hasPermission(claims.roleCode, 'workers:write')) return sendError(res, 403, 'FORBIDDEN', 'Insufficient permissions.', reqOrigin);
+        const body = z.object({
+          workerId: z.string().uuid(),
+          moduleCode: z.enum(['FIRE_SAFETY_01', 'GAS_CONFINED_02']),
+          localeUsed: z.enum(['en', 'hi', 'sat']).default('en'),
+          rawResponses: z.array(z.record(z.unknown())),
+        }).parse(await readBody(req));
+        if (!repo.submitWebAssessment) return sendError(res, 501, 'NOT_SUPPORTED', 'Web assessment submit requires Postgres repo.', reqOrigin);
+        const result = await repo.submitWebAssessment(orgId, claims.sub, body);
+        if (!result) return sendError(res, 404, 'WORKER_NOT_FOUND', 'Worker not found.', reqOrigin);
+        sendJson(res, 201, result, reqOrigin);
+        return;
+      }
+
       if (req.method === 'GET' && pathname === '/audit-logs') {
         if (!hasPermission(claims.roleCode, 'audit:read')) return sendError(res, 403, 'FORBIDDEN', 'Insufficient permissions.', reqOrigin);
         const items = await repo.listAuditLogs(orgId, (url.searchParams.get('action') || '').trim().toLowerCase());

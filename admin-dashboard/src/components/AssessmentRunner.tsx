@@ -8,9 +8,11 @@ import {
   ShieldAlert,
   XCircle,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ASSESSMENT_BANKS, type AssessmentQuestion, type Competency } from '../data/assessmentBanks';
 import { useAppContext } from '../hooks/useAppContext';
+import { api } from '../services/api';
+import type { WorkerRecord } from '../types/domain';
 import { CertificatePreview } from './CertificatePreview';
 import { Button, ProgressBar, StatusBadge } from './ui';
 
@@ -45,8 +47,24 @@ export function AssessmentRunner({
 }: {
   moduleCode: 'FIRE_SAFETY_01' | 'GAS_CONFINED_02';
 }) {
-  const { locale } = useAppContext();
+  const { locale, user, notify } = useAppContext();
   const bank = ASSESSMENT_BANKS[moduleCode];
+
+  const [workers, setWorkers] = useState<WorkerRecord[]>([]);
+  const [selectedWorkerId, setSelectedWorkerId] = useState('');
+  const [savingToDb, setSavingToDb] = useState(false);
+  const [issuedCertCode, setIssuedCertCode] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!user) {
+      setWorkers([]);
+      return;
+    }
+    api
+      .listWorkers({ pageSize: 50 })
+      .then((res) => setWorkers(res.items))
+      .catch(() => setWorkers([]));
+  }, [user]);
 
   const [index, setIndex] = useState(0);
   const [answers, setAnswers] = useState<AnswerMap>(() => {
@@ -72,6 +90,36 @@ export function AssessmentRunner({
     setIndex(0);
     setSubmitted(false);
     setShowCert(false);
+    setIssuedCertCode(null);
+  };
+
+  const handleFinalSubmit = async () => {
+    setSubmitted(true);
+    if (!selectedWorkerId || !user) return;
+    setSavingToDb(true);
+    try {
+      const rawResponses = bank.questions.map((q) => ({
+        questionCode: q.questionCode,
+        ...answers[q.questionCode],
+      }));
+      const res = await api.submitWebAssessment({
+        workerId: selectedWorkerId,
+        moduleCode,
+        localeUsed: locale,
+        rawResponses,
+      });
+      if (res.certificate) {
+        setIssuedCertCode(res.certificate.certificateCode);
+        setShowCert(true);
+        notify(`Saved attempt & issued certificate ${res.certificate.certificateCode}!`, 'success');
+      } else {
+        notify(`Assessment recorded (${res.evaluation.scorePct}%). Passing score is ${bank.passingScorePct}%.`, 'warning');
+      }
+    } catch {
+      notify('Could not save result to backend.', 'danger');
+    } finally {
+      setSavingToDb(false);
+    }
   };
 
   const results = useMemo(() => {
@@ -164,20 +212,23 @@ export function AssessmentRunner({
           ))}
         </div>
 
-        {showCert && results.passed && (
-          <CertificatePreview
-            locale={locale}
-            moduleCode={moduleCode}
-            certificateCode="SV-2026-PRACTICE"
-            workerName="Interactive Test Participant"
-            workerCode="WEB-TEST"
-            organizationName="SAFETYVERSE Assessment Demo"
-            scorePct={results.scorePct}
-            issuedAt={new Date().toISOString().slice(0, 10)}
-            expiresAt={new Date(Date.now() + 365 * 86400 * 1000).toISOString().slice(0, 10)}
-            isTemplatePreview={false}
-          />
-        )}
+        {showCert && results.passed && (() => {
+          const pickedWorker = workers.find((w) => w.id === selectedWorkerId);
+          return (
+            <CertificatePreview
+              locale={locale}
+              moduleCode={moduleCode}
+              certificateCode={issuedCertCode ?? 'SV-2026-PRACTICE'}
+              workerName={pickedWorker?.fullName ?? 'Interactive Test Participant'}
+              workerCode={pickedWorker?.workerCode ?? 'WEB-TEST'}
+              organizationName="My Industrial Plant"
+              scorePct={results.scorePct}
+              issuedAt={new Date().toISOString().slice(0, 10)}
+              expiresAt={new Date(Date.now() + 365 * 86400 * 1000).toISOString().slice(0, 10)}
+              isTemplatePreview={false}
+            />
+          );
+        })()}
 
         {/* Question-by-Question Review */}
         <div className="space-y-2.5">
@@ -219,6 +270,27 @@ export function AssessmentRunner({
 
   return (
     <div className="space-y-4">
+      {user && workers.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[4px] border border-[#D9DEE2] bg-[#FAF9F5] px-3.5 py-2.5">
+          <label htmlFor="assessment-worker-select" className="text-xs font-semibold text-[#171C22]">
+            Taking Assessment As Worker:
+          </label>
+          <select
+            id="assessment-worker-select"
+            value={selectedWorkerId}
+            onChange={(e) => setSelectedWorkerId(e.target.value)}
+            className="min-h-8 rounded-[4px] border border-[#C7CED4] bg-white px-2.5 text-xs text-[#171C22]"
+          >
+            <option value="">Practice Mode (Do not save to DB)</option>
+            {workers.map((w) => (
+              <option key={w.id} value={w.id}>
+                {w.fullName} ({w.workerCode})
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <StatusBadge tone="info" label={`Question ${index + 1} of ${bank.questions.length}`} />
@@ -351,11 +423,11 @@ export function AssessmentRunner({
             <Button
               variant="primary"
               size="sm"
-              disabled={!canProceed}
-              onClick={() => setSubmitted(true)}
+              disabled={!canProceed || savingToDb}
+              onClick={() => void handleFinalSubmit()}
             >
               <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Submit Assessment</span>
+              <span>{savingToDb ? 'Saving...' : 'Submit Assessment'}</span>
             </Button>
           )}
         </div>

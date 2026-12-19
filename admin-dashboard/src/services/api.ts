@@ -156,6 +156,25 @@ export const api = {
 
   getTrainingAnalytics: () => request<TrainingAnalytics>('/training/analytics'),
 
+  submitWebAssessment: (input: {
+    workerId: string;
+    moduleCode: 'FIRE_SAFETY_01' | 'GAS_CONFINED_02';
+    localeUsed: 'en' | 'hi' | 'sat';
+    rawResponses: Array<{
+      questionCode: string;
+      optionId?: string;
+      optionIds?: string[];
+      orderedIds?: string[];
+    }>;
+  }) =>
+    request<{
+      evaluation: { scorePct: number; passed: boolean };
+      certificate: { certificateCode: string; envelope: string; publicKeySpkiB64: string } | null;
+    }>('/assessments/submit', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+
   listAuditLogs: (params: { action?: string; page?: number }) => {
     const qs = new URLSearchParams();
     if (params.action) qs.set('action', params.action);
