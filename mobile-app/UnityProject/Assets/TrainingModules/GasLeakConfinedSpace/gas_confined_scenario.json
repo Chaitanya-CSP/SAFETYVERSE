@@ -1,0 +1,36 @@
+{
+  "moduleCode": "GAS_CONFINED_02",
+  "version": 1,
+  "safetyDoctrine": "No permit, no calibrated atmospheric test, no entry. Never enter an unsafe confined space and never attempt an untrained rescue.",
+  "hazards": [
+    { "id": "hazard_corroded_valve_leak", "category": "gas_leak", "severity": "critical" },
+    { "id": "hazard_missing_barricade", "category": "unauthorized_entry_risk", "severity": "high" },
+    { "id": "hazard_ignition_near_vent", "category": "explosion_risk", "severity": "critical" }
+  ],
+  "gasThresholds": {
+    "o2MinSafePct": 19.5,
+    "o2MaxSafePct": 23.5,
+    "lelAlarmPct": 10.0,
+    "h2sAlarmPpm": 10.0,
+    "coAlarmPpm": 25.0
+  },
+  "ppeItems": [
+    { "id": "ppe_4gas_monitor", "requiredForStandbyMonitoring": true },
+    { "id": "ppe_scba_respirator", "requiredForAuthorizedEntry": true },
+    { "id": "ppe_full_body_harness", "requiredForAuthorizedEntry": true },
+    { "id": "ppe_dust_mask", "requiredForAuthorizedEntry": false, "isUnsafeMisconception": true }
+  ],
+  "entryPrerequisites": [
+    "signed_confined_space_permit",
+    "loto_energy_and_line_isolation",
+    "mechanical_ventilation_active",
+    "continuous_atmospheric_test_safe",
+    "trained_standby_attendant_present"
+  ],
+  "emergencySteps": [
+    "do_not_enter_or_attempt_untrained_rescue",
+    "evacuate_upwind_avoid_ignition",
+    "activate_alarm_and_cordon_area",
+    "call_trained_professional_rescue_team"
+  ]
+}

@@ -1,0 +1,64 @@
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# Cryptographic private keys & keystores (NEVER commit)
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+secrets/
+
+# Node / Web Dashboard / Backend
+node_modules/
+dist/
+build/
+coverage/
+*.log
+npm-debug.log*
+.vite/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# SQLite local test artifacts
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Unity
+mobile-app/UnityProject/[Ll]ibrary/
+mobile-app/UnityProject/[Tt]emp/
+mobile-app/UnityProject/[Oo]bj/
+mobile-app/UnityProject/[Bb]uild/
+mobile-app/UnityProject/[Bb]uilds/
+mobile-app/UnityProject/[Ll]ogs/
+mobile-app/UnityProject/[Uu]ser[Ss]ettings/
+mobile-app/UnityProject/[Mm]emoryCaptures/
+*.csproj
+*.unityproj
+*.sln
+*.user
+*.pidb
+*.booproj
+*.svd
+*.pdb
+*.mdb
+*.opendb
+*.VC.db
+*.apk
+*.aab
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

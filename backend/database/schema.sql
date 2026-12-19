@@ -1,0 +1,13 @@
+-- =============================================================================
+-- SAFETYVERSE — Canonical PostgreSQL Schema Snapshot
+-- Source of truth: backend/migrations/0001_initial_schema.sql
+-- Keep synchronized whenever a new migration modifies schema structure.
+-- =============================================================================
+
+-- See backend/migrations/0001_initial_schema.sql for full DDL
+-- Entities (16):
+--   organizations, admin_roles, users, workers,
+--   training_modules, training_content, assessments, assessment_questions,
+--   signing_devices, trusted_public_keys, assessment_attempts,
+--   training_progress, certificates, revoked_certificates,
+--   sync_events, audit_logs

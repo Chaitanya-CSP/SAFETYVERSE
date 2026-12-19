@@ -1,0 +1,400 @@
+import { Download, Plus, Search, Users } from 'lucide-react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { DataTable, type TableColumn } from '../components/DataTable';
+import { Modal } from '../components/Modal';
+import {
+  Button,
+  EmptyState,
+  ErrorBanner,
+  LoadingState,
+  Panel,
+  StatusBadge,
+} from '../components/ui';
+import { useAppContext } from '../hooks/useAppContext';
+import { LOCALE_OPTIONS } from '../i18n/translations';
+import { ApiError, api } from '../services/api';
+import type { Locale, WorkerInput, WorkerRecord, WorkerStatus } from '../types/domain';
+
+const WORKER_STATUS_TONE: Record<WorkerStatus, 'success' | 'neutral' | 'warning' | 'danger'> = {
+  active: 'success',
+  inactive: 'neutral',
+  suspended: 'danger',
+  archived: 'warning',
+};
+
+export function WorkersPage() {
+  const { t, notify } = useAppContext();
+  const [query, setQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+  const [departmentFilter, setDepartmentFilter] = useState('');
+  const [rows, setRows] = useState<WorkerRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [addOpen, setAddOpen] = useState(false);
+
+  const [form, setForm] = useState<WorkerInput>({
+    workerCode: '',
+    fullName: '',
+    department: '',
+    siteLocation: '',
+    jobRole: '',
+    preferredLocale: 'en',
+    employmentStatus: 'active',
+  });
+  const [formError, setFormError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const loadWorkers = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await api.listWorkers({
+        q: query.trim() || undefined,
+        status: statusFilter || undefined,
+        department: departmentFilter.trim() || undefined,
+        page: 1,
+        pageSize: 25,
+      });
+      setRows(res.items);
+    } catch (err) {
+      setRows([]);
+      setError(err instanceof ApiError ? err.message : 'Unable to query workers endpoint.');
+    } finally {
+      setLoading(false);
+    }
+  }, [departmentFilter, query, statusFilter]);
+
+  useEffect(() => {
+    void loadWorkers();
+  }, [loadWorkers]);
+
+  const handleExportCsv = () => {
+    if (rows.length === 0) {
+      notify('No worker records available to export.', 'warning');
+      return;
+    }
+    const header = ['Worker ID', 'Full Name', 'Department', 'Site', 'Role', 'Language', 'Status', 'Completed Modules'];
+    const escape = (v: string | number | null) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const csv = [
+      header.join(','),
+      ...rows.map((r) =>
+        [
+          r.workerCode,
+          r.fullName,
+          r.department,
+          r.siteLocation,
+          r.jobRole,
+          r.preferredLocale,
+          r.employmentStatus,
+          r.completedModulesCount,
+        ]
+          .map(escape)
+          .join(','),
+      ),
+    ].join('\n');
+
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `safetyverse-workers-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    notify(`Exported ${rows.length} worker records.`, 'success');
+  };
+
+  const handleCreate = async (e: FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+    if (!form.workerCode.trim() || !form.fullName.trim()) {
+      setFormError('Worker ID and Full Name are required.');
+      return;
+    }
+    setSaving(true);
+    try {
+      await api.createWorker({
+        ...form,
+        workerCode: form.workerCode.trim(),
+        fullName: form.fullName.trim(),
+      });
+      notify(`Worker ${form.workerCode.trim()} saved.`, 'success');
+      setAddOpen(false);
+      setForm({
+        workerCode: '',
+        fullName: '',
+        department: '',
+        siteLocation: '',
+        jobRole: '',
+        preferredLocale: 'en',
+        employmentStatus: 'active',
+      });
+      void loadWorkers();
+    } catch (err) {
+      setFormError(err instanceof ApiError ? err.message : 'Unable to save worker record.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const columns: TableColumn<WorkerRecord>[] = [
+    {
+      key: 'workerCode',
+      label: 'Worker ID',
+      sortable: true,
+      sortValue: (r) => r.workerCode,
+      render: (r) => <span className="font-mono font-semibold text-[#171C22]">{r.workerCode}</span>,
+    },
+    {
+      key: 'fullName',
+      label: 'Name',
+      sortable: true,
+      sortValue: (r) => r.fullName,
+      render: (r) => <span className="font-medium">{r.fullName}</span>,
+    },
+    {
+      key: 'department',
+      label: 'Department / Site',
+      sortable: true,
+      sortValue: (r) => r.department ?? '',
+      render: (r) => (
+        <span>
+          {r.department ?? '—'}
+          {r.siteLocation ? <span className="block text-[11px] text-[#4C5661]">{r.siteLocation}</span> : null}
+        </span>
+      ),
+    },
+    {
+      key: 'preferredLocale',
+      label: 'Language',
+      render: (r) => <span className="uppercase">{r.preferredLocale}</span>,
+    },
+    {
+      key: 'completedModulesCount',
+      label: 'Completed',
+      sortable: true,
+      align: 'right',
+      sortValue: (r) => r.completedModulesCount,
+      render: (r) => <span className="font-semibold tabular-nums">{r.completedModulesCount} / 2</span>,
+    },
+    {
+      key: 'employmentStatus',
+      label: 'Status',
+      sortable: true,
+      sortValue: (r) => r.employmentStatus,
+      render: (r) => (
+        <StatusBadge tone={WORKER_STATUS_TONE[r.employmentStatus]} label={r.employmentStatus} />
+      ),
+    },
+  ];
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#D9DEE2] pb-4">
+        <div>
+          <h1 className="text-xl font-bold tracking-tight text-[#171C22]">Worker Management</h1>
+          <p className="mt-1 text-xs text-[#4C5661]">
+            Minimal worker profile records — no national IDs, phone numbers, or biometric data collected.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="secondary" size="sm" onClick={handleExportCsv} disabled={rows.length === 0}>
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{t.common.exportCsv}</span>
+          </Button>
+          <Button variant="primary" size="sm" onClick={() => setAddOpen(true)}>
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{t.common.addWorker}</span>
+          </Button>
+        </div>
+      </div>
+
+      {error && (
+        <ErrorBanner title="Worker directory unavailable" message={error} onRetry={() => void loadWorkers()} />
+      )}
+
+      <Panel>
+        <div className="mb-4 grid grid-cols-1 gap-3 md:grid-cols-[1fr_180px_180px]">
+          <div>
+            <label htmlFor="worker-search" className="block text-xs font-semibold text-[#252D35]">
+              {t.common.search}
+            </label>
+            <div className="relative mt-1">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#4C5661]"
+                aria-hidden="true"
+              />
+              <input
+                id="worker-search"
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Worker ID or name"
+                className="min-h-10 w-full rounded-[4px] border border-[#C7CED4] bg-white pl-9 pr-3 text-sm text-[#171C22]"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="worker-status-filter" className="block text-xs font-semibold text-[#252D35]">
+              Status
+            </label>
+            <select
+              id="worker-status-filter"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="mt-1 min-h-10 w-full rounded-[4px] border border-[#C7CED4] bg-white px-3 text-sm text-[#171C22]"
+            >
+              <option value="">{t.common.all}</option>
+              <option value="active">Active</option>
+              <option value="inactive">Inactive</option>
+              <option value="suspended">Suspended</option>
+              <option value="archived">Archived</option>
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="worker-dept-filter" className="block text-xs font-semibold text-[#252D35]">
+              Department
+            </label>
+            <input
+              id="worker-dept-filter"
+              type="text"
+              value={departmentFilter}
+              onChange={(e) => setDepartmentFilter(e.target.value)}
+              placeholder="e.g. Furnace Bay"
+              className="mt-1 min-h-10 w-full rounded-[4px] border border-[#C7CED4] bg-white px-3 text-sm text-[#171C22]"
+            />
+          </div>
+        </div>
+
+        {loading ? (
+          <LoadingState label="Loading worker directory..." />
+        ) : (
+          <DataTable
+            caption="Registered industrial workers and training status"
+            columns={columns}
+            rows={rows}
+            rowKey={(r) => r.id}
+            emptyContent={
+              <EmptyState
+                icon={Users}
+                title="No worker records returned"
+                description="Once the backend API (Phase 8) is running and workers are registered or synced from mobile devices, records will appear here with search, sorting, and CSV export."
+                action={
+                  <Button variant="primary" size="sm" onClick={() => setAddOpen(true)}>
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{t.common.addWorker}</span>
+                  </Button>
+                }
+              />
+            }
+          />
+        )}
+      </Panel>
+
+      <Modal
+        open={addOpen}
+        onClose={() => setAddOpen(false)}
+        title="Add Worker Record"
+        subtitle="Creates a minimal worker profile via POST /api/v1/workers."
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setAddOpen(false)}>
+              {t.common.cancel}
+            </Button>
+            <Button type="submit" form="add-worker-form" variant="primary" disabled={saving}>
+              {saving ? 'Saving...' : t.common.save}
+            </Button>
+          </>
+        }
+      >
+        <form id="add-worker-form" onSubmit={(e) => void handleCreate(e)} className="space-y-4" noValidate>
+          {formError && <ErrorBanner title="Could not create worker" message={formError} />}
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label htmlFor="new-worker-code" className="block text-xs font-semibold text-[#171C22]">
+                Worker ID *
+              </label>
+              <input
+                id="new-worker-code"
+                required
+                autoFocus
+                value={form.workerCode}
+                onChange={(e) => setForm((f) => ({ ...f, workerCode: e.target.value }))}
+                className="mt-1 min-h-10 w-full rounded-[4px] border border-[#C7CED4] px-3 font-mono text-sm"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="new-worker-name" className="block text-xs font-semibold text-[#171C22]">
+                Full Name *
+              </label>
+              <input
+                id="new-worker-name"
+                required
+                value={form.fullName}
+                onChange={(e) => setForm((f) => ({ ...f, fullName: e.target.value }))}
+                className="mt-1 min-h-10 w-full rounded-[4px] border border-[#C7CED4] px-3 text-sm"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="new-worker-dept" className="block text-xs font-semibold text-[#171C22]">
+                Department
+              </label>
+              <input
+                id="new-worker-dept"
+                value={form.department ?? ''}
+                onChange={(e) => setForm((f) => ({ ...f, department: e.target.value }))}
+                className="mt-1 min-h-10 w-full rounded-[4px] border border-[#C7CED4] px-3 text-sm"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="new-worker-site" className="block text-xs font-semibold text-[#171C22]">
+                Site Location
+              </label>
+              <input
+                id="new-worker-site"
+                value={form.siteLocation ?? ''}
+                onChange={(e) => setForm((f) => ({ ...f, siteLocation: e.target.value }))}
+                className="mt-1 min-h-10 w-full rounded-[4px] border border-[#C7CED4] px-3 text-sm"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="new-worker-role" className="block text-xs font-semibold text-[#171C22]">
+                Job Role
+              </label>
+              <input
+                id="new-worker-role"
+                value={form.jobRole ?? ''}
+                onChange={(e) => setForm((f) => ({ ...f, jobRole: e.target.value }))}
+                className="mt-1 min-h-10 w-full rounded-[4px] border border-[#C7CED4] px-3 text-sm"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="new-worker-locale" className="block text-xs font-semibold text-[#171C22]">
+                Preferred Training Language
+              </label>
+              <select
+                id="new-worker-locale"
+                value={form.preferredLocale}
+                onChange={(e) => setForm((f) => ({ ...f, preferredLocale: e.target.value as Locale }))}
+                className="mt-1 min-h-10 w-full rounded-[4px] border border-[#C7CED4] bg-white px-3 text-sm"
+              >
+                {LOCALE_OPTIONS.map((opt) => (
+                  <option key={opt.code} value={opt.code}>
+                    {opt.nativeLabel}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+}

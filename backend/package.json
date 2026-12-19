@@ -1,0 +1,14 @@
+{
+  "name": "safetyverse-backend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node api/server.mjs",
+    "test": "node --test assessments/engine.test.mjs certification/crypto.test.mjs api/server.test.mjs"
+  },
+  "dependencies": {
+    "pg": "^8.16.0",
+    "zod": "^3.25.28"
+  }
+}

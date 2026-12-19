@@ -1,0 +1,141 @@
+@import "tailwindcss";
+
+@theme {
+  --color-sv-dark: #171C22;
+  --color-sv-dark-muted: #252D35;
+  --color-sv-bg: #F5F4EF;
+  --color-sv-surface: #FFFFFF;
+  --color-sv-accent: #F28C28;
+  --color-sv-accent-hover: #D97719;
+  --color-sv-accent-text: #9E4F05;
+  --color-sv-success: #237A57;
+  --color-sv-warning: #D9A441;
+  --color-sv-warning-text: #7D580E;
+  --color-sv-danger: #C7473B;
+  --color-sv-info: #526C80;
+  --color-sv-border: #D9DEE2;
+  --color-sv-text: #171C22;
+  --color-sv-text-muted: #4C5661;
+
+  --font-sans: "Inter", "Noto Sans Devanagari", "Noto Sans Ol Chiki", system-ui, -apple-system, sans-serif;
+  --font-hi: "Noto Sans Devanagari", "Inter", sans-serif;
+  --font-sat: "Noto Sans Ol Chiki", "Inter", sans-serif;
+}
+
+:root {
+  color-scheme: light;
+  --sv-font-scale: 1;
+}
+
+html {
+  font-family: var(--font-sans);
+  font-size: calc(16px * var(--sv-font-scale));
+  background-color: var(--color-sv-bg);
+  color: var(--color-sv-text);
+}
+
+html[lang="hi"] {
+  font-family: "Noto Sans Devanagari", "Inter", system-ui, sans-serif;
+}
+
+html[lang="sat"] {
+  font-family: "Noto Sans Ol Chiki", "Inter", system-ui, sans-serif;
+}
+
+html[data-font-scale="large"] {
+  --sv-font-scale: 1.125;
+}
+
+html[data-contrast="high"] {
+  --color-sv-border: #6D7680;
+  --color-sv-text-muted: #2B333B;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Accessible focus outlines (WCAG 2.4.7 & 1.4.11) */
+:where(a:any-link, button, input, select, textarea, [tabindex="0"]):focus-visible {
+  outline: 2px solid #F28C28;
+  outline-offset: 2px;
+}
+
+/* Dark sidebar focus ring for strong contrast */
+.sv-dark-surface :where(a:any-link, button, select):focus-visible {
+  outline: 2px solid #F28C28;
+  outline-offset: 2px;
+}
+
+/* Native modal <dialog> scroll containment & backdrop */
+dialog:modal {
+  overscroll-behavior: contain;
+  margin: auto;
+  max-width: min(94vw, 680px);
+  width: 100%;
+  border: 1px solid #D9DEE2;
+  border-radius: 6px;
+  padding: 0;
+  background-color: #FFFFFF;
+  color: #171C22;
+  box-shadow: 0 20px 45px -12px rgba(23, 28, 34, 0.35);
+}
+
+dialog::backdrop {
+  background-color: rgba(23, 28, 34, 0.58);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+dialog[data-size="wide"]:modal {
+  max-width: min(95vw, 860px);
+}
+
+/* Skip link & screen-reader-only utility */
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+.skip-link:focus {
+  position: fixed;
+  top: 0.75rem;
+  left: 0.75rem;
+  z-index: 100;
+  padding: 0.625rem 1rem;
+  background: #171C22;
+  color: #FFFFFF;
+  border: 2px solid #F28C28;
+  border-radius: 4px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #FFFFFF !important;
+  }
+  dialog:modal {
+    position: static;
+    box-shadow: none;
+    border: none;
+    max-width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

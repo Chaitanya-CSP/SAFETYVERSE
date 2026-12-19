@@ -1,0 +1,44 @@
+{
+  "moduleCode": "FIRE_SAFETY_01",
+  "version": 1,
+  "safetyDoctrine": "Life safety first: alarm activation, emergency reporting, and evacuation take priority over firefighting. Never approach active or spreading fires.",
+  "hazards": [
+    {
+      "id": "hazard_overloaded_socket",
+      "category": "electrical",
+      "severity": "high",
+      "feedbackKey": "fire.hazard.socket.feedback"
+    },
+    {
+      "id": "hazard_flammable_solvent",
+      "category": "flammable_liquid",
+      "severity": "critical",
+      "feedbackKey": "fire.hazard.solvent.feedback"
+    },
+    {
+      "id": "hazard_blocked_exit",
+      "category": "egress_obstruction",
+      "severity": "critical",
+      "feedbackKey": "fire.hazard.blocked_exit.feedback"
+    }
+  ],
+  "ppeItems": [
+    { "id": "ppe_helmet", "requiredForEvacuationReadiness": true },
+    { "id": "ppe_safety_shoes", "requiredForEvacuationReadiness": true },
+    { "id": "ppe_high_vis", "requiredForEvacuationReadiness": true },
+    { "id": "ppe_heat_gloves", "requiredForEvacuationReadiness": false },
+    { "id": "ppe_dust_mask", "requiredForEvacuationReadiness": false, "isUnsafeMisconception": true }
+  ],
+  "extinguisherClasses": [
+    { "id": "ext_water", "classCode": "A", "safeForElectrical": false, "safeForFlammableLiquid": false },
+    { "id": "ext_foam", "classCode": "AB", "safeForElectrical": false, "safeForFlammableLiquid": true },
+    { "id": "ext_co2", "classCode": "BC_ELEC", "safeForElectrical": true, "safeForFlammableLiquid": true },
+    { "id": "ext_abc_dcp", "classCode": "ABC", "safeForElectrical": true, "safeForFlammableLiquid": true }
+  ],
+  "emergencySteps": [
+    "activate_manual_call_point",
+    "report_to_supervisor_and_emergency",
+    "evacuate_via_clear_exit_no_lifts",
+    "assemble_at_assembly_point_headcount"
+  ]
+}
