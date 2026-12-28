@@ -245,3 +245,31 @@ test('production API startup rejects missing and weak JWT secrets', () => {
     else process.env.NODE_ENV = previousNodeEnv;
   }
 });
+
+test('CORS preflight permits the signed-device authentication headers', async () => {
+  const { server, db, baseUrl } = await setupSeededTestServer();
+  try {
+    const response = await fetch(`${baseUrl}/sync/push`, {
+      method: 'OPTIONS',
+      headers: {
+        Origin: 'http://localhost:5173',
+        'Access-Control-Request-Method': 'POST',
+        'Access-Control-Request-Headers': 'content-type,x-sv-device-code,x-sv-key-id,x-sv-timestamp,x-sv-nonce,x-sv-signature',
+      },
+    });
+    assert.equal(response.status, 204);
+    const allowedHeaders = response.headers.get('access-control-allow-headers').toLowerCase();
+    for (const header of [
+      'x-sv-device-code',
+      'x-sv-key-id',
+      'x-sv-timestamp',
+      'x-sv-nonce',
+      'x-sv-signature',
+    ]) {
+      assert.ok(allowedHeaders.includes(header), `Expected CORS to allow ${header}`);
+    }
+  } finally {
+    db.close();
+    server.close();
+  }
+});
