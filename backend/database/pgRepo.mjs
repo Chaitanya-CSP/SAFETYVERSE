@@ -85,7 +85,7 @@ export function createPgRepo(connectionString) {
 
     getDeviceAuthKey: async (deviceCode, keyId) => {
       const { rows } = await pool.query(
-        "SELECT d.id AS device_id, d.organization_id, d.device_code, k.key_id, k.algorithm, k.public_key_spki_b64, k.valid_from, k.valid_until FROM signing_devices d JOIN trusted_public_keys k ON k.signing_device_id = d.id WHERE d.device_code = $1 AND d.status = 'active' AND k.key_id = $2 AND k.key_scope = 'device_issuer' AND k.status = 'active' LIMIT 1",
+        "SELECT d.id AS device_id, d.organization_id, d.device_code, k.key_id, k.algorithm, k.public_key_spki_b64, k.valid_from, k.valid_until FROM signing_devices d JOIN trusted_public_keys k ON k.signing_device_id = d.id WHERE d.device_code = $1 AND d.status = 'active' AND k.key_id = $2 AND k.key_scope = 'device_issuer' AND k.status = 'active' AND k.valid_from <= NOW() AND k.valid_until > NOW() LIMIT 1",
         [deviceCode, keyId],
       );
       return rows[0] ?? null;
