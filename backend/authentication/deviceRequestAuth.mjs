@@ -22,10 +22,10 @@ function decodeSpki(value) {
 
 export function buildDeviceRequestSigningInput({ method, rawPathAndQuery, timestamp, nonce, bodyBytes }) {
   if (typeof method !== 'string' || !/^[A-Z]+$/.test(method)) throw new TypeError('Invalid HTTP method.');
-  if (typeof rawPathAndQuery !== 'string' || !rawPathAndQuery.startsWith('/') || /[\\r\\n]/.test(rawPathAndQuery)) {
+  if (typeof rawPathAndQuery !== 'string' || !rawPathAndQuery.startsWith('/') || /[\r\n]/.test(rawPathAndQuery)) {
     throw new TypeError('Invalid raw request target.');
   }
-  if (typeof timestamp !== 'string' || !/^\\d{1,12}$/.test(timestamp)) throw new TypeError('Invalid timestamp.');
+  if (typeof timestamp !== 'string' || !/^\d{1,12}$/.test(timestamp)) throw new TypeError('Invalid timestamp.');
   if (typeof nonce !== 'string' || !BASE64URL.test(nonce)) throw new TypeError('Invalid nonce.');
   if (!Buffer.isBuffer(bodyBytes) && !(bodyBytes instanceof Uint8Array)) throw new TypeError('bodyBytes must be bytes.');
 
@@ -37,7 +37,7 @@ export function buildDeviceRequestSigningInput({ method, rawPathAndQuery, timest
     timestamp,
     nonce,
     bodyHash,
-  ].join('\\n');
+  ].join('\n');
 }
 
 export function verifyDeviceRequestSignature({
@@ -55,7 +55,7 @@ export function verifyDeviceRequestSignature({
   const invalid = (reason) => ({ valid: false, reason });
   if (!['ES256', 'Ed25519'].includes(algorithm)) return invalid('unsupported_algorithm');
   if (!Number.isSafeInteger(nowMs) || !Number.isFinite(maxClockSkewSeconds) || maxClockSkewSeconds < 0) return invalid('invalid_verifier_configuration');
-  if (typeof timestamp !== 'string' || !/^\\d{1,12}$/.test(timestamp)) return invalid('invalid_timestamp');
+  if (typeof timestamp !== 'string' || !/^\d{1,12}$/.test(timestamp)) return invalid('invalid_timestamp');
 
   const timestampSeconds = Number(timestamp);
   if (!Number.isSafeInteger(timestampSeconds)) return invalid('invalid_timestamp');
