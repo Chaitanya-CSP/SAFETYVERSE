@@ -188,7 +188,26 @@ namespace SafetyVerse.Mobile.Database
                     recordId, workerId, organizationId, moduleId, deliveryMode,
                     finalStatus, finalPct, completedStepsJson ?? "[]", startedAt, completedAt, now);
 
-                var payload = $"{{\"workerId\":\"{workerId}\",\"moduleId\":\"{moduleId}\",\"status\":\"{finalStatus}\",\"completionPct\":{finalPct}}}";
+                var stepsJson = string.IsNullOrWhiteSpace(completedStepsJson) ? "[]" : completedStepsJson;
+                StringArrayJsonWrapper stepsWrapper;
+                try
+                {
+                    stepsWrapper = JsonUtility.FromJson<StringArrayJsonWrapper>("{\"Items\":" + stepsJson + "}");
+                }
+                catch (ArgumentException)
+                {
+                    stepsWrapper = null;
+                }
+
+                var payload = JsonUtility.ToJson(new ProgressSyncPayload
+                {
+                    workerId = workerId,
+                    moduleCode = moduleId,
+                    status = finalStatus,
+                    completionPct = finalPct,
+                    deliveryMode = string.IsNullOrWhiteSpace(deliveryMode) ? "fallback_3d" : deliveryMode,
+                    completedSteps = stepsWrapper?.Items ?? Array.Empty<string>()
+                });
                 EnqueueOutbox("progress_updated", "training_progress", recordId, payload, now);
             });
         }
