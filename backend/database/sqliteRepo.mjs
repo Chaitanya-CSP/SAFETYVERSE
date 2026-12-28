@@ -26,6 +26,16 @@ export function createSqliteRepo(db) {
     getActiveDevice: async (deviceCode) =>
       db.prepare("SELECT * FROM signing_devices WHERE device_code = ? AND status = 'active' LIMIT 1").get(deviceCode),
 
+    getDeviceAuthKey: async (deviceCode, keyId) =>
+      db.prepare("SELECT d.id AS device_id, d.organization_id, d.device_code, k.key_id, k.algorithm, k.public_key_spki_b64, k.valid_from, k.valid_until FROM signing_devices d JOIN trusted_public_keys k ON k.signing_device_id = d.id WHERE d.device_code = ? AND d.status = 'active' AND k.key_id = ? AND k.key_scope = 'device_issuer' AND k.status = 'active' LIMIT 1").get(deviceCode, keyId),
+
+    consumeDeviceNonce: async (deviceId, nonce, expiresAt) => {
+      db.prepare('DELETE FROM device_request_nonces WHERE expires_at < ?').run(new Date().toISOString());
+      const result = db.prepare('INSERT OR IGNORE INTO device_request_nonces (signing_device_id, nonce, expires_at, created_at) VALUES (?, ?, ?, ?)')
+        .run(deviceId, nonce, expiresAt, new Date().toISOString());
+      return result.changes === 1;
+    },
+
     syncPush: async ({ device, events }) => processSyncPush({ db, device, events }),
 
     syncPull: async () => ({
