@@ -59,9 +59,9 @@ Every event also needs the envelope fields listed in the push flow. The HTTP bat
 ### Remaining work before claiming end-to-end sync
 
 1. Implement an outbox sender with acknowledgement handling, bounded retries, and safe state transitions.
-3. Add shared JSON contract fixtures and integration tests that exercise actual Unity serialization against both SQLite and PostgreSQL processors.
-4. Build and run the Unity app on a supported Android device; verify offline writes, restart recovery, sync acknowledgements, and certificate upload.
-5. Harden the server with cryptographically verified device requests, timestamp/nonce replay protection, atomic idempotency handling, and explicit transaction boundaries.
+2. Add shared JSON contract fixtures and integration tests that exercise actual Unity serialization against both SQLite and PostgreSQL processors.
+3. Build and run the Unity app on a supported Android device; verify offline writes, restart recovery, sync acknowledgements, and certificate upload.
+4. Harden the server with cryptographically verified device requests, timestamp/nonce replay protection, atomic idempotency handling, and explicit transaction boundaries.
 
 Until these items are implemented and tested together, describe the mobile outbox and backend sync processor as source-aligned components with an unverified end-to-end integration — not as a completed offline sync system.
 
