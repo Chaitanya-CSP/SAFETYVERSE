@@ -112,7 +112,16 @@ namespace SafetyVerse.Mobile.Database
                     worker.ClientUpdatedAt,
                     worker.SyncStatus);
 
-                EnqueueOutbox("worker_upserted", "worker", worker.Id, JsonUtility.ToJson(worker), now);
+                var workerPayload = JsonUtility.ToJson(new WorkerSyncPayload
+                {
+                    workerCode = worker.WorkerCode.Trim(),
+                    fullName = worker.FullName.Trim(),
+                    department = worker.Department,
+                    siteLocation = worker.SiteLocation,
+                    jobRole = worker.JobRole,
+                    preferredLocale = worker.PreferredLocale
+                });
+                EnqueueOutbox("worker_upserted", "worker", worker.Id, workerPayload, now);
                 SetAppState("active_worker_id", worker.Id);
             });
         }
