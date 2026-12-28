@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "node api/server.mjs",
-    "test": "node --test assessments/engine.test.mjs certification/crypto.test.mjs authentication/deviceRequestAuth.test.mjs api/server.test.mjs"
+    "test": "node --test assessments/engine.test.mjs certification/crypto.test.mjs authentication/deviceRequestAuth.test.mjs database/deviceRequestNonce.test.mjs api/server.test.mjs"
   },
   "dependencies": {
     "pg": "^8.16.0",
