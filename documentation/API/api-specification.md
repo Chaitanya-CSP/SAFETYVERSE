@@ -29,7 +29,7 @@ Machine-readable contract: [`backend/api/openapi.yaml`](../../backend/api/openap
 
 ### Push Flow (`POST /api/v1/sync/push`)
 1. Device reads up to `100` oldest `queued` events from `sync_outbox` (ordered by `created_at`).
-2. Sends batch with `deviceCode` and device Bearer token (signed by the device's registered key).
+2. **Target protocol:** sends batch with `deviceCode` and a device-authentication proof signed by the registered device key. **Current implementation gap:** the present API route only checks that `deviceCode` maps to an active device; it does not yet verify a bearer token or request signature. Do not treat the documented signed-device flow as implemented.
 3. Server processes each event inside an isolated DB transaction:
    - Looks up `(signing_device_id, idempotency_key)` in `sync_events`.
    - If already present → returns `duplicate` (safe retry).
