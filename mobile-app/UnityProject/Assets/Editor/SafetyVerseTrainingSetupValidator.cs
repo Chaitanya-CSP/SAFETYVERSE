@@ -68,6 +68,7 @@ namespace SafetyVerse.Mobile.EditorTools
                 CheckObjectReference(presenter, "arSession", errors);
                 CheckObjectReference(presenter, "planeManager", errors);
                 CheckObjectReference(presenter, "raycastManager", errors);
+                CheckObjectReference(presenter, "placementReticle", errors);
                 CheckObjectReference(presenter, "arCamera", errors);
             }
 
