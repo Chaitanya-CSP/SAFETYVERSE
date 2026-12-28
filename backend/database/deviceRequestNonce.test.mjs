@@ -41,6 +41,21 @@ test('device auth key lookup returns only an active device issuer key bound to t
   }
 });
 
+test('device auth key lookup rejects keys outside their validity window', async () => {
+  const { db, repo, keyId } = seededDevice();
+  try {
+    db.prepare('UPDATE trusted_public_keys SET valid_until = ? WHERE key_id = ?')
+      .run(new Date(Date.now() - 1000).toISOString(), keyId);
+    assert.equal(await repo.getDeviceAuthKey('DEVICE-TEST-01', keyId), undefined);
+
+    db.prepare('UPDATE trusted_public_keys SET valid_from = ?, valid_until = ? WHERE key_id = ?')
+      .run(new Date(Date.now() + 60000).toISOString(), new Date(Date.now() + 86400000).toISOString(), keyId);
+    assert.equal(await repo.getDeviceAuthKey('DEVICE-TEST-01', keyId), undefined);
+  } finally {
+    db.close();
+  }
+});
+
 test('device request nonce claim is atomic and rejects replay for the same device', async () => {
   const { db, repo, deviceId } = seededDevice();
   try {
