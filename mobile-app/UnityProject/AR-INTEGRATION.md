@@ -29,7 +29,7 @@ Use Unity 2022.3.48f1 and resolve the packages in `Packages/manifest.json`.
 7. Keep the module catalogue launch path reading `preferred_delivery_mode` from the same initialized `AppBootstrap.Persistence`. The existing `ModuleCatalogueController.GetMandatoryModules()` reads that value and `LaunchModule(moduleCode, deliveryMode)` raises the launch event.
 8. In the training scene, configure an `ARSession`, `ARPlaneManager`, and `ARRaycastManager` on the AR rig. Assign them, the camera, and the placement reticle to `ArPlanePlacementPresenter`.
 9. Configure a tabletop anchor and camera for `Fallback3DPresenter`. Both presenters need actual scenario-root prefabs with colliders and `ScenarioInteractable` components on objects intended to respond to taps.
-10. Route the same module scenario prefab to the selected presenter. Ensure only one presenter is active at a time; on AR failure, disable the AR session and activate the 3D presenter.
+10. Add `ModuleScenarioLaunchRouter` to a scene object and assign both presenter roots/components plus the Fire Safety and Gas/Confined Space module controllers. Connect `ModuleCatalogueController.OnModuleLaunchRequested` to `ModuleScenarioLaunchRouter.LaunchModule(string moduleCode, string deliveryMode)` in the Inspector. The router activates only the selected presenter and calls the matching module controller's `StartModule` method. The module controllers supply their own serialized scenario prefabs to the presenter.
 
 ## Assessment-aligned learning scenarios
 
