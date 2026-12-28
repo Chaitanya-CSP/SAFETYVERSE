@@ -7,73 +7,69 @@ Machine-readable contract: [`backend/api/openapi.yaml`](../../backend/api/openap
 ## 1. Conventions
 
 - **Base URL:** `/api/v1`
-- **Transport:** HTTPS (TLS 1.2+) required in all non-local environments.
-- **Format:** JSON UTF-8 (`Content-Type: application/json`), CSV for `/workers/export`.
-- **Timestamps:** ISO-8601 UTC (`YYYY-MM-DDTHH:mm:ssZ`).
-- **Identifiers:** UUIDv4 for internal PKs and `idempotencyKey`; human-readable unique codes for `workerCode` and `certificateCode`.
-- **Error Envelope:**
-  ```json
-  {
-    "error": {
-      "code": "CERTIFICATE_ALREADY_REVOKED",
-      "message": "This certificate has already been revoked.",
-      "details": {},
-      "requestId": "req_01J..."
-    }
-  }
-  ```
+- **Transport:** HTTPS (TLS 1.2+) is required outside local development.
+- **Format:** JSON UTF-8 (`Content-Type: application/json`).
+- **Timestamps:** ISO-8601 UTC.
+- **Identifiers:** UUIDs are used for internal identifiers and event idempotency keys; worker and certificate codes are human-readable identifiers.
+- **Error envelope:** API errors use an `error` object with a code, message, optional details, and request ID.
 
 ---
 
-## 2. Offline Synchronization Protocol
+## 2. Offline synchronization protocol — implementation status
 
-### Push Flow (`POST /api/v1/sync/push`)
-1. Device reads up to `100` oldest `queued` events from `sync_outbox` (ordered by `created_at`).
-2. **Target protocol:** sends batch with `deviceCode` and a device-authentication proof signed by the registered device key. **Current implementation gap:** the present API route only checks that `deviceCode` maps to an active device; it does not yet verify a bearer token or request signature. Do not treat the documented signed-device flow as implemented.
-3. Server processes each event inside an isolated DB transaction:
-   - Looks up `(signing_device_id, idempotency_key)` in `sync_events`.
-   - If already present → returns `duplicate` (safe retry).
-   - Validates payload schema against Zod/OpenAPI rules.
-   - Applies domain handler:
-     - `worker_upserted` → upserts worker by `(organization_id, worker_code)` using `client_updated_at` LWW rule.
-     - `progress_updated` → monotonic merge (`not_started` < `in_progress` < `module_completed` < `certified`).
-     - `attempt_submitted` → inserts append-only attempt; **recomputes authoritative score** against `assessment_questions`.
-     - `certificate_issued` → verifies cryptographic signature using `trusted_public_keys`, checks `attempt_id` uniqueness, confirms `passed_server = true`, detects score mismatches/duplicates.
-   - Inserts `sync_events` ledger record + `audit_logs` entry for sensitive actions.
-4. Client marks `acknowledged` rows in `sync_outbox` and updates local `sync_status` + `serverValidation` fields.
+### Push flow (`POST /api/v1/sync/push`)
 
-### Pull Flow (`GET /api/v1/sync/pull?since=<ISO8601>`)
-Returns incremental updates since the client's last sync cursor:
-- Updated `training_modules`, `training_content` (approved versions only for field distribution), `assessments`, `assessment_questions`.
-- Active `trusted_public_keys` (public keys only — updates verifier keyring).
-- New `revoked_certificates` entries (updates local offline revocation warning cache).
-- Server-side certificate status changes (e.g., `pending_verification` → `active` or `revoked`).
+The current route accepts a JSON body containing `deviceCode` and between 1 and 100 events. Each event is validated for the envelope fields `idempotencyKey` (UUID), `eventType`, `entityType`, `entityId` (UUID), `clientCreatedAt`, and an object-valued `payload`.
+
+**Device authentication limitation:** the route looks up an active registered device using `deviceCode`. It does not verify a device request signature, bearer token, timestamp, or nonce. Possession of an active device code is therefore not cryptographic proof that the caller controls the device key. Do not describe signed request authentication as implemented.
+
+The current sync processors handle events as follows:
+
+- **Idempotency:** they look up `(signing_device_id, idempotency_key)` in `sync_events` and return `duplicate` when a matching record already exists. This is event-level deduplication, not request-level replay protection. The lookup and subsequent writes are not wrapped in one explicit per-event transaction in the inspected processors; concurrent retries and partial failures therefore need additional hardening and tests before stronger delivery guarantees are claimed.
+- **`worker_upserted`:** reads lower-camel-case payload properties such as `workerCode` and `fullName`; the organization is taken from the registered device.
+- **`progress_updated`:** reads `workerId`, `moduleCode`, `status`, `completionPct`, and optional `completedSteps` / `deliveryMode`; it merges progress without reducing status or completion percentage.
+- **`attempt_submitted`:** recomputes the assessment score on the server using the configured question bank and records a score-mismatch validation status when the client claim differs.
+- **`certificate_issued`:** requires a server-passing assessment attempt and verifies the supplied SV1 certificate envelope against trusted public keys before inserting a certificate.
+
+A rejected event is recorded in `sync_events` with an error code and message where the processor can complete that write. A score mismatch also creates an audit-log entry. The current implementation does not establish a general audit-log entry for every sync event.
+
+### Pull flow (`GET /api/v1/sync/pull`)
+
+The current endpoint does not implement the documented `since` cursor or incremental synchronization. It returns the current server time, the module catalogue, active trusted public keys, and revocation records in full. It does not currently return the broader training-content, assessment-question, or certificate-status change feed described in the target design.
+
+### Client outbox status
+
+The Unity repository contains a local `sync_outbox` table and enqueue operations. In the inspected source, a complete network sync worker that reads queued events, sends batches, processes per-event acknowledgements, and safely updates retry/acknowledgement state has not been verified. Do not claim end-to-end offline synchronization is complete.
 
 ---
 
-## 3. Server-Side Score Re-Validation Rules
+## 3. Client/server event contract — integration audit
 
-| Case | Server Action | Resulting State |
+The following table describes the payload properties read by the backend sync processors. It is not evidence that the Unity client currently emits compatible requests.
+
+| Event type | Backend payload properties | Unity outbox audit |
 | --- | --- | --- |
-| `|client_score_pct - server_score_pct| <= 0.01` and `passed` agrees | Accept & verify | `validation_status = 'verified'`; linked cert `active` |
-| Score differs or pass/fail disagrees | Reject client pass claim | `validation_status = 'score_mismatch'`; audit alert; cert held as `pending_verification` or revoked |
-| Missing/unknown `question_code` or malformed response | Reject event | `status = 'rejected'`, `errorCode = 'INVALID_ASSESSMENT_RESPONSE'` |
-| Certificate submitted without passing attempt | Reject event | `status = 'rejected'`, `errorCode = 'ATTEMPT_NOT_PASSED'` |
-| Duplicate `certificate_code` / `payload_sha256` | Idempotent check | Same device replay → `duplicate`; conflicting payload → `rejected` + audit alert |
+| `worker_upserted` | `workerCode`, `fullName`; optional `department`, `siteLocation`, `jobRole`, `preferredLocale` | **Incompatible.** Unity currently serializes a `WorkerProfile` object with PascalCase fields such as `WorkerCode` and `FullName`, rather than the backend's lower-camel-case properties. |
+| `progress_updated` | `workerId`, `moduleCode`, `status`, `completionPct`; optional `completedSteps`, `deliveryMode` | **Incompatible.** Unity currently queues `moduleId` and omits `completedSteps` and `deliveryMode`. Confirm the stored module identifier's meaning before mapping it to a canonical module code. |
+| `attempt_submitted` | `workerId`, `moduleCode`, `rawResponses`; optional locale and attempt/scoring metadata | No compatible Unity outbox producer was verified in the inspected source. |
+| `certificate_issued` | `workerId`, `attemptId`, `envelope` | **Incompatible.** Unity queues the canonical certificate JSON string directly; the backend expects an object containing the worker ID, attempt ID, and complete signed SV1 envelope. |
 
-### 2.1 Client/server event contract — integration status
+Every event also needs the envelope fields listed in the push flow. The HTTP batch requires `deviceCode` and an `events` array.
 
-The following payloads describe the **server-side contract** accepted by the current sync processor. They are not evidence that the Unity client currently emits compatible requests.
+### Required remediation before claiming end-to-end sync
 
-| Event type | Required payload fields used by the backend | Unity outbox audit |
-| --- | --- | --- |
-| `worker_upserted` | `workerCode`, `fullName`; optional `department`, `siteLocation`, `jobRole`, `preferredLocale` | **Incompatible as currently serialized.** The Unity code serializes a `WorkerProfile` object whose C# field names include `WorkerCode`, `FullName`, and `Id`. It does not produce the backend's lower-camel-case payload contract. |
-| `progress_updated` | `workerId`, `moduleCode`, `status`, `completionPct`; optional `completedSteps`, `deliveryMode` | **Incompatible as currently queued.** Unity currently emits `moduleId` rather than `moduleCode`; its manually assembled JSON also omits `completedSteps` and `deliveryMode`. |
-| `attempt_submitted` | `workerId`, `moduleCode`, `rawResponses`; optional scoring, locale and attempt metadata | No compatible Unity event producer has been verified in the inspected outbox implementation. |
-| `certificate_issued` | `workerId`, `attemptId`, `envelope` | **Incompatible as currently queued.** `OfflineCertificationService` writes the canonical certificate JSON string directly as `payload_json`; the backend expects a JSON object with `workerId`, `attemptId`, and `envelope`. The queued event therefore does not match the server contract. |
+1. Define an explicit Unity DTO for each event type with deliberate JSON field names; do not serialize database models as wire payloads.
+2. Resolve the local module identifier to a confirmed canonical module code before queuing progress.
+3. Implement and queue assessment submissions with the raw responses needed for server-side scoring.
+4. Queue certificate events as structured objects containing the worker ID, attempt ID, and complete signed envelope.
+5. Implement an outbox sender with acknowledgement handling, bounded retries, and safe state transitions.
+6. Add shared JSON contract fixtures and integration tests that exercise the Unity payload shape against both SQLite and PostgreSQL processors.
+7. Harden the server with cryptographically verified device requests, timestamp/nonce replay protection, atomic idempotency handling, and explicit transaction boundaries.
 
-The backend envelope additionally requires `idempotencyKey` (UUID), `eventType`, `entityType`, `entityId` (UUID), and `clientCreatedAt` for every event. The HTTP batch requires `deviceCode` and an `events` array.
+Until these items are implemented and tested together, describe the mobile outbox and backend sync processor as existing components with an unverified/incompatible integration — not as a completed end-to-end offline sync system.
 
-**Required remediation before claiming end-to-end sync:** introduce an explicit Unity DTO per event type with deliberate JSON field names; serialize payloads through those DTOs rather than serializing database models; resolve module IDs to stable module codes before enqueueing progress events; implement and queue assessment events; change certificate queueing to send the required object payload (including the signed envelope and attempt/worker references); and implement acknowledgement/retry handling. Add cross-language contract fixtures and integration tests. Do not silently rename `moduleId` to `moduleCode` unless the value is confirmed to be the backend's canonical module code.
+---
 
-This contract audit does not implement device request-signature verification or replay protection. The active-device-code-only authentication limitation described above remains.
+## 4. Server-side assessment validation
+
+The sync processors recompute assessment scores using the server-side question bank. A mismatch between the client score/pass claim and the server result is recorded as `score_mismatch`; the certificate processor only activates a certificate when the linked attempt has a server-verified pass and a verified certificate signature. A passing client-side result alone is not sufficient.
