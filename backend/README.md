@@ -47,3 +47,7 @@ Source code and automated tests are present in the repository. A green test/buil
 - `/sync/push` currently checks that the submitted device code maps to an active registered device, but it does **not** yet verify a per-request signature proving possession of that device's private key. A device code is an identifier, not an authentication factor. Do not treat this endpoint as production-hardened against device impersonation until signed request authentication, replay protection, and corresponding mobile-client tests are implemented.
 - Login and sync endpoints still need production-grade rate limiting and operational monitoring. The API's current source should not be represented as fully hardened merely because JWT secret configuration is enforced.
 - The public certificate verification endpoint intentionally exposes certificate status and snapshot fields. Review the fields against the project's privacy policy before using real worker data.
+
+## Device request authentication design
+
+The proposed signed-request protocol, enrollment prerequisites, replay protection, client requirements, and test plan are documented in [`documentation/security/device-request-authentication-design.md`](../documentation/security/device-request-authentication-design.md). This is a design document only; request-signature verification and Android Keystore signing are not implemented yet.
