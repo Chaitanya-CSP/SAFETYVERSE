@@ -17,11 +17,14 @@ namespace SafetyVerse.Mobile.AndroidBridge
     }
 
     /// <summary>
-    /// Explains camera usage BEFORE triggering Android's runtime permission dialog,
-    /// checks ARCore availability, and routes unsupported or declined devices to 3D Fallback.
+    /// Checks ARCore availability before requesting camera permission.
+    /// Uses Android permission callbacks rather than a fixed delay, then routes
+    /// unsupported or declined devices to the camera-free 3D fallback.
     /// </summary>
     public sealed class AndroidPermissionBridge : MonoBehaviour
     {
+        private const float PermissionCallbackTimeoutSeconds = 30f;
+
         public CameraArCapability Capability { get; private set; } = CameraArCapability.Unknown;
 
         public IEnumerator CheckArAndRequestCameraAfterExplanation(
@@ -30,8 +33,7 @@ namespace SafetyVerse.Mobile.AndroidBridge
         {
             if (userChose3DFallback)
             {
-                Capability = CameraArCapability.ArUnsupportedFallback3D;
-                onResolved?.Invoke(Capability);
+                Resolve(CameraArCapability.ArUnsupportedFallback3D, onResolved);
                 yield break;
             }
 
@@ -40,27 +42,63 @@ namespace SafetyVerse.Mobile.AndroidBridge
                 yield return ARSession.CheckAvailability();
             }
 
-            if (ARSession.state == ARSessionState.Unsupported)
+            if (ARSession.state != ARSessionState.Ready && ARSession.state != ARSessionState.SessionInitializing &&
+                ARSession.state != ARSessionState.SessionTracking)
             {
-                Capability = CameraArCapability.ArUnsupportedFallback3D;
-                onResolved?.Invoke(Capability);
+                Resolve(CameraArCapability.ArUnsupportedFallback3D, onResolved);
                 yield break;
             }
 
 #if UNITY_ANDROID
-            if (!Permission.HasUserAuthorizedPermission(Permission.Camera))
+            if (Permission.HasUserAuthorizedPermission(Permission.Camera))
             {
-                Permission.RequestUserPermission(Permission.Camera);
-                yield return new WaitForSecondsRealtime(0.4f);
+                Resolve(CameraArCapability.ArSupportedAndPermitted, onResolved);
+                yield break;
             }
 
-            Capability = Permission.HasUserAuthorizedPermission(Permission.Camera)
-                ? CameraArCapability.ArSupportedAndPermitted
-                : CameraArCapability.ArSupportedPermissionDenied;
-#else
-            Capability = CameraArCapability.ArUnsupportedFallback3D;
-#endif
+            var permissionResolved = false;
+            var permissionGranted = false;
+            var callbacks = new PermissionCallbacks();
 
+            callbacks.PermissionGranted += _ =>
+            {
+                permissionGranted = true;
+                permissionResolved = true;
+            };
+            callbacks.PermissionDenied += _ =>
+            {
+                permissionGranted = false;
+                permissionResolved = true;
+            };
+            callbacks.PermissionDeniedAndDontAskAgain += _ =>
+            {
+                permissionGranted = false;
+                permissionResolved = true;
+            };
+
+            Permission.RequestUserPermission(Permission.Camera, callbacks);
+
+            var elapsed = 0f;
+            while (!permissionResolved && elapsed < PermissionCallbackTimeoutSeconds)
+            {
+                elapsed += Time.unscaledDeltaTime;
+                yield return null;
+            }
+
+            // Re-check OS state in case the callback was lost during an app lifecycle transition.
+            permissionGranted = permissionGranted || Permission.HasUserAuthorizedPermission(Permission.Camera);
+            Resolve(permissionGranted
+                ? CameraArCapability.ArSupportedAndPermitted
+                : CameraArCapability.ArSupportedPermissionDenied, onResolved);
+#else
+            Resolve(CameraArCapability.ArUnsupportedFallback3D, onResolved);
+            yield break;
+#endif
+        }
+
+        private void Resolve(CameraArCapability capability, Action<CameraArCapability> onResolved)
+        {
+            Capability = capability;
             onResolved?.Invoke(Capability);
         }
     }
