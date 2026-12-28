@@ -24,6 +24,37 @@ namespace SafetyVerse.Mobile.Database
             _db.Execute(schemaSql);
         }
 
+        /// <summary>
+        /// Seeds the bundled module identities required by the offline progress foreign key.
+        /// The local primary key intentionally uses the stable module code; the server maps
+        /// moduleCode to its own UUID when processing sync events.
+        /// </summary>
+        public void EnsureBundledModules()
+        {
+            _db.RunInTransaction(() =>
+            {
+                _db.Execute(
+                    @"INSERT OR IGNORE INTO training_modules (
+                        id, code, module_number, slug, default_title, difficulty,
+                        estimated_minutes, is_mandatory, active_version, passing_score_pct,
+                        cert_validity_days, status
+                      ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 1, 80.0, 365, 'under_review');",
+                    "FIRE_SAFETY_01", "FIRE_SAFETY_01", 1,
+                    "fire-safety-evacuation", "Fire Safety & Emergency Evacuation",
+                    "standard", 25);
+
+                _db.Execute(
+                    @"INSERT OR IGNORE INTO training_modules (
+                        id, code, module_number, slug, default_title, difficulty,
+                        estimated_minutes, is_mandatory, active_version, passing_score_pct,
+                        cert_validity_days, status
+                      ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 1, 80.0, 365, 'under_review');",
+                    "GAS_CONFINED_02", "GAS_CONFINED_02", 2,
+                    "gas-leak-confined-space", "Gas Leak & Confined Space Safety",
+                    "advanced", 30);
+            });
+        }
+
         public void SetAppState(string key, string value)
         {
             var now = DateTime.UtcNow.ToString("o");
