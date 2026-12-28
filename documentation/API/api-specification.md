@@ -51,15 +51,14 @@ The following table describes the payload properties read by the backend sync pr
 | --- | --- | --- |
 | `worker_upserted` | `workerCode`, `fullName`; optional `department`, `siteLocation`, `jobRole`, `preferredLocale` | **Source aligned, runtime unverified.** Unity maps the local profile into a dedicated lower-camel-case `WorkerSyncPayload` instead of serializing the PascalCase database model. |
 | `progress_updated` | `workerId`, `moduleCode`, `status`, `completionPct`; optional `completedSteps`, `deliveryMode` | **Source aligned, runtime unverified.** Bundled module IDs are seeded using the stable codes `FIRE_SAFETY_01` and `GAS_CONFINED_02`; the progress DTO sends that value as `moduleCode` and includes `completedSteps` and `deliveryMode`. |
-| `attempt_submitted` | `workerId`, `moduleCode`, `rawResponses`; optional locale and attempt/scoring metadata | No compatible Unity outbox producer was verified in the inspected source. |
+| `attempt_submitted` | `workerId`, `moduleCode`, `rawResponses`; optional `localeUsed`, `clientScorePct`, `passedClient`, `moduleCompleted`, `attemptNumber`, `shuffleSeed`, `startedAt`, `completedAt`, `durationSeconds` | **Source aligned, runtime unverified.** `AssessmentEngine` reads the completed attempt and saved response wrapper from SQLite, maps PascalCase answer fields to lower-camel-case response DTOs, and queues the score claim, attempt metadata, and module-completion state in the event payload. |
 | `certificate_issued` | `workerId`, `attemptId`, `envelope` | **Source aligned, runtime unverified.** Unity now queues a structured lower-camel-case payload containing the worker ID, attempt ID, and complete signed SV1 envelope. |
 
 Every event also needs the envelope fields listed in the push flow. The HTTP batch requires `deviceCode` and an `events` array.
 
 ### Remaining work before claiming end-to-end sync
 
-1. Implement and queue assessment submissions with the raw responses needed for server-side scoring.
-2. Implement an outbox sender with acknowledgement handling, bounded retries, and safe state transitions.
+1. Implement an outbox sender with acknowledgement handling, bounded retries, and safe state transitions.
 3. Add shared JSON contract fixtures and integration tests that exercise actual Unity serialization against both SQLite and PostgreSQL processors.
 4. Build and run the Unity app on a supported Android device; verify offline writes, restart recovery, sync acknowledgements, and certificate upload.
 5. Harden the server with cryptographically verified device requests, timestamp/nonce replay protection, atomic idempotency handling, and explicit transaction boundaries.
