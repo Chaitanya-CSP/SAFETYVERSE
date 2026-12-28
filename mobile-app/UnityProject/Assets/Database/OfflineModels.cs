@@ -71,6 +71,23 @@ namespace SafetyVerse.Mobile.Database
     }
 
     [Serializable]
+    public sealed class ProgressSyncPayload
+    {
+        public string workerId;
+        public string moduleCode;
+        public string status;
+        public double completionPct;
+        public string deliveryMode;
+        public string[] completedSteps;
+    }
+
+    [Serializable]
+    public sealed class StringArrayJsonWrapper
+    {
+        public string[] Items;
+    }
+
+    [Serializable]
     public sealed class SyncOutboxEvent
     {
         public string Id;
