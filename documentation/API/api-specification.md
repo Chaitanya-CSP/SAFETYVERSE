@@ -45,28 +45,26 @@ The Unity repository contains a local `sync_outbox` table and enqueue operations
 
 ## 3. Client/server event contract — integration audit
 
-The following table describes the payload properties read by the backend sync processors. It is not evidence that the Unity client currently emits compatible requests.
+The following table describes the payload properties read by the backend sync processors and the latest inspected Unity outbox producers. The worker, progress, and certificate producers now use explicit lower-camel-case wire DTOs / payload objects in source. This source-level alignment has not yet been validated by a Unity build or device-to-server integration run.
 
 | Event type | Backend payload properties | Unity outbox audit |
 | --- | --- | --- |
-| `worker_upserted` | `workerCode`, `fullName`; optional `department`, `siteLocation`, `jobRole`, `preferredLocale` | **Incompatible.** Unity currently serializes a `WorkerProfile` object with PascalCase fields such as `WorkerCode` and `FullName`, rather than the backend's lower-camel-case properties. |
-| `progress_updated` | `workerId`, `moduleCode`, `status`, `completionPct`; optional `completedSteps`, `deliveryMode` | **Incompatible.** Unity currently queues `moduleId` and omits `completedSteps` and `deliveryMode`. Confirm the stored module identifier's meaning before mapping it to a canonical module code. |
+| `worker_upserted` | `workerCode`, `fullName`; optional `department`, `siteLocation`, `jobRole`, `preferredLocale` | **Source aligned, runtime unverified.** Unity maps the local profile into a dedicated lower-camel-case `WorkerSyncPayload` instead of serializing the PascalCase database model. |
+| `progress_updated` | `workerId`, `moduleCode`, `status`, `completionPct`; optional `completedSteps`, `deliveryMode` | **Source aligned, runtime unverified.** Bundled module IDs are seeded using the stable codes `FIRE_SAFETY_01` and `GAS_CONFINED_02`; the progress DTO sends that value as `moduleCode` and includes `completedSteps` and `deliveryMode`. |
 | `attempt_submitted` | `workerId`, `moduleCode`, `rawResponses`; optional locale and attempt/scoring metadata | No compatible Unity outbox producer was verified in the inspected source. |
-| `certificate_issued` | `workerId`, `attemptId`, `envelope` | **Incompatible.** Unity queues the canonical certificate JSON string directly; the backend expects an object containing the worker ID, attempt ID, and complete signed SV1 envelope. |
+| `certificate_issued` | `workerId`, `attemptId`, `envelope` | **Source aligned, runtime unverified.** Unity now queues a structured lower-camel-case payload containing the worker ID, attempt ID, and complete signed SV1 envelope. |
 
 Every event also needs the envelope fields listed in the push flow. The HTTP batch requires `deviceCode` and an `events` array.
 
-### Required remediation before claiming end-to-end sync
+### Remaining work before claiming end-to-end sync
 
-1. Define an explicit Unity DTO for each event type with deliberate JSON field names; do not serialize database models as wire payloads.
-2. Resolve the local module identifier to a confirmed canonical module code before queuing progress.
-3. Implement and queue assessment submissions with the raw responses needed for server-side scoring.
-4. Queue certificate events as structured objects containing the worker ID, attempt ID, and complete signed envelope.
-5. Implement an outbox sender with acknowledgement handling, bounded retries, and safe state transitions.
-6. Add shared JSON contract fixtures and integration tests that exercise the Unity payload shape against both SQLite and PostgreSQL processors.
-7. Harden the server with cryptographically verified device requests, timestamp/nonce replay protection, atomic idempotency handling, and explicit transaction boundaries.
+1. Implement and queue assessment submissions with the raw responses needed for server-side scoring.
+2. Implement an outbox sender with acknowledgement handling, bounded retries, and safe state transitions.
+3. Add shared JSON contract fixtures and integration tests that exercise actual Unity serialization against both SQLite and PostgreSQL processors.
+4. Build and run the Unity app on a supported Android device; verify offline writes, restart recovery, sync acknowledgements, and certificate upload.
+5. Harden the server with cryptographically verified device requests, timestamp/nonce replay protection, atomic idempotency handling, and explicit transaction boundaries.
 
-Until these items are implemented and tested together, describe the mobile outbox and backend sync processor as existing components with an unverified/incompatible integration — not as a completed end-to-end offline sync system.
+Until these items are implemented and tested together, describe the mobile outbox and backend sync processor as source-aligned components with an unverified end-to-end integration — not as a completed offline sync system.
 
 ---
 
