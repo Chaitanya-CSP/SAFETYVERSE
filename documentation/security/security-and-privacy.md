@@ -9,11 +9,11 @@
 | Master private key extracted from Android APK | Zero master keys in client; only device-specific non-exportable Keystore keys (`ES256`) whose public keys are admin-provisioned |
 | Forged/modified QR certificate | Asymmetric cryptographic signature verification (`SV1` envelope) against `trusted_public_keys`; tamper detection fails closed |
 | Client-side assessment score manipulation | Offline scores are provisional; server recomputes score authoritatively from `raw_responses` and `assessment_questions` on sync |
-| Replay / duplicate offline sync | Per-device UUIDv4 `idempotency_key` enforced with `UNIQUE (signing_device_id, idempotency_key)` |
+| Replay / duplicate offline sync | Per-device UUIDv4 `idempotency_key` and duplicate handling are implemented. **Request-level device signature verification and nonce/timestamp replay protection are not yet implemented in the current `/sync/push` API route.** |
 | Lost/stolen field device issuing fraudulent certs | Admin revokes `signing_devices` & `trusted_public_keys` entry; certs flagged `pending_verification` / `revoked` |
 | Unauthorized cross-org dashboard access | Every query scoped by authenticated user's `organization_id` + RBAC permission middleware (and Postgres RLS when deployed on Supabase) |
 | Injection / malformed API payloads | Parameterized SQL queries only; strict Zod schema validation; JSON body size limits; CORS allowlist |
-| Brute-force admin login | Strong password hashing (`scrypt` / `Argon2id`), rate limiting, short-lived JWT access tokens (15 min), rotating HttpOnly refresh cookies |
+| Brute-force admin login | Password hashing and 15-minute JWT access tokens are implemented. **Login rate limiting and rotating HttpOnly refresh-cookie flow are not yet verified in the current API implementation**; treat these as open hardening work. |
 
 ---
 
@@ -60,3 +60,14 @@
 - Never log passwords, JWTs, refresh tokens, or raw signing material.
 - Record all sensitive administrative mutations (`worker.created`, `worker.updated`, `cert.revoked`, `device.approved`, `device.revoked`, `auth.login_failed`, `sync.score_mismatch`) in `audit_logs`.
 - Public verifier endpoints expose **only** minimum verification fields (status, certificate code, masked/display worker name per policy, module title, issue/expiry date, signature validation status)—never internal UUIDs or unrelated org data.
+
+
+## 5. Verified implementation gaps (recruiter and deployment disclosure)
+
+The architecture above describes intended controls; the following items must not be presented as completed until code and tests prove them:
+
+- The current `POST /sync/push` route accepts a `deviceCode`, looks up an active device, and processes events. It does not currently verify a request signature using that device's registered public key, nor does it require a device bearer token. A device code is not proof of possession.
+- The current `GET /sync/pull` route is public. It returns module data, active public verification keys, and certificate revocation metadata. It must remain restricted to non-personal data, and its intended public access should be an explicit product decision.
+- Login and sync rate limiting are not currently implemented in the API server. Add bounded, observable limits before production exposure; a per-process in-memory limiter alone is not sufficient for multi-instance deployments.
+- The documented refresh-cookie rotation flow is not present in the current API route implementation; login currently returns a short-lived access token only.
+- Device request authentication must be implemented together with the Unity client and covered by integration tests for valid signatures, invalid signatures, revoked devices, replayed requests, and offline retry behaviour.
