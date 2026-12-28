@@ -115,15 +115,70 @@ namespace SafetyVerse.Mobile.Assessment
                     duration,
                     ActiveAttemptId);
 
+                var attemptRows = db.Query(
+                    @"SELECT a.worker_id, a.module_id, a.attempt_number, a.shuffle_seed,
+                             a.locale_used, a.raw_responses, a.started_at,
+                             COALESCE(p.status, 'not_started') AS module_status
+                      FROM assessment_attempts a
+                      LEFT JOIN training_progress p
+                        ON p.worker_id = a.worker_id AND p.module_id = a.module_id
+                      WHERE a.id = ? LIMIT 1;",
+                    ActiveAttemptId);
+                if (attemptRows.Count == 0)
+                    throw new InvalidOperationException("Completed assessment attempt was not found in local storage.");
+
+                var attempt = attemptRows[0];
+                var storedResponses = JsonUtility.FromJson<ResponseWrapper>(
+                    Convert.ToString(attempt["raw_responses"]) ?? "{\"items\":[]}");
+                var payload = new AssessmentAttemptSyncPayload
+                {
+                    workerId = Convert.ToString(attempt["worker_id"]),
+                    moduleCode = Convert.ToString(attempt["module_id"]),
+                    localeUsed = Convert.ToString(attempt["locale_used"]),
+                    clientScorePct = summary.ScorePct,
+                    passedClient = summary.Passed,
+                    moduleCompleted = IsModuleCompleted(Convert.ToString(attempt["module_status"])),
+                    attemptNumber = Convert.ToInt32(attempt["attempt_number"]),
+                    shuffleSeed = Convert.ToString(attempt["shuffle_seed"]),
+                    startedAt = Convert.ToString(attempt["started_at"]),
+                    completedAt = completedAt.ToString("o"),
+                    durationSeconds = duration
+                };
+
+                if (string.IsNullOrWhiteSpace(payload.workerId) || string.IsNullOrWhiteSpace(payload.moduleCode))
+                    throw new InvalidOperationException("Assessment attempt is missing its worker or module identity.");
+
+                if (storedResponses?.items != null)
+                {
+                    foreach (var response in storedResponses.items)
+                    {
+                        if (response == null || string.IsNullOrWhiteSpace(response.QuestionCode)) continue;
+                        payload.rawResponses.Add(new AssessmentResponseSyncPayload
+                        {
+                            questionCode = response.QuestionCode,
+                            optionId = response.OptionId,
+                            optionIds = response.OptionIds ?? new List<string>(),
+                            orderedIds = response.OrderedIds ?? new List<string>()
+                        });
+                    }
+                }
+
+                var payloadJson = JsonUtility.ToJson(payload);
                 db.Execute(
                     @"INSERT INTO sync_outbox (id, idempotency_key, event_type, entity_type, entity_id, payload_json, status, created_at, updated_at)
-                      VALUES (?, ?, 'attempt_submitted', 'assessment_attempt', ?, '{}', 'queued', ?, ?);",
+                      VALUES (?, ?, 'attempt_submitted', 'assessment_attempt', ?, ?, 'queued', ?, ?);",
                     Guid.NewGuid().ToString(),
                     Guid.NewGuid().ToString(),
                     ActiveAttemptId,
+                    payloadJson,
                     completedAt.ToString("o"),
                     completedAt.ToString("o"));
             });
+        }
+
+        private static bool IsModuleCompleted(string status)
+        {
+            return status == "module_completed" || status == "certified";
         }
 
         [Serializable]
