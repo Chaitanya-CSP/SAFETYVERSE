@@ -33,6 +33,10 @@ The current sync processors handle events as follows:
 
 A rejected event is recorded in `sync_events` with an error code and message where the processor can complete that write. A score mismatch also creates an audit-log entry. The current implementation does not establish a general audit-log entry for every sync event.
 
+### Device registration (`POST /api/v1/devices/register`)
+
+The current registration route requires an authenticated administrator with the `devices:manage` permission. It accepts a device code, an algorithm (`ES256` or `Ed25519`), and a base64-encoded public key. The current PostgreSQL and SQLite repository implementations insert the device with status `active` immediately and create an active `device_issuer` trusted-public-key record; the route returns the device ID, generated key ID, and active status. There is no separate pending/approval step in this implementation. The registration code does not prove that the submitted public key was generated or retained by the intended Android device, and `/sync/push` does not yet verify request signatures against this key. Therefore, this route must not be described as a complete secure device-enrolment or device-authentication flow. Before production use, add a secure device-side key-generation and proof-of-possession ceremony, explicit activation policy, and signature verification bound to the registered device and key.
+
 ### Pull flow (`GET /api/v1/sync/pull`)
 
 The current endpoint does not implement the documented `since` cursor or incremental synchronization. It returns the current server time, the module catalogue, active trusted public keys, and revocation records in full. It does not currently return the broader training-content, assessment-question, or certificate-status change feed described in the target design.
