@@ -2,7 +2,7 @@
 
 ## Status
 
-**Design only — not implemented.** The current `POST /sync/push` endpoint checks an active `deviceCode`; it does not authenticate possession of the corresponding private key. This document defines the protocol to implement before treating device sync as production-authenticated.
+**Partially implemented — not enforced end to end.** A reusable ES256/Ed25519 verifier is implemented and unit-tested in `backend/authentication/deviceRequestAuth.mjs`. SQLite and PostgreSQL repository methods support active device-key lookup and atomic durable nonce claims; PostgreSQL schema is in `backend/migrations/0003_device_request_nonces.sql`. The current `POST /sync/push` route still checks only an active `deviceCode`, and Unity does not yet sign requests. Do not treat device sync as cryptographically authenticated until route integration and client signing are complete.
 
 The certificate envelope signature is a separate mechanism. A valid certificate signature does not authenticate the HTTP request that uploads it.
 
@@ -81,7 +81,7 @@ The nonce claim must be atomic across concurrent requests and across all API ins
 
 ## Persistence and operational requirements
 
-Add a nonce/replay table in both SQLite and PostgreSQL implementations with:
+The nonce/replay table is now present in the SQLite local schema and in PostgreSQL migration `0003_device_request_nonces.sql`. Both repositories expose an atomic nonce-claim method. The table contains:
 
 - device ID foreign key;
 - nonce value;
@@ -89,7 +89,7 @@ Add a nonce/replay table in both SQLite and PostgreSQL implementations with:
 - creation and expiry timestamps;
 - unique constraint on (device ID, nonce).
 
-Use a transaction or atomic insert that returns a conflict when a nonce already exists. Add an index on expiry for cleanup. Retain only the minimum data required for replay prevention; do not store request signatures or body contents in the nonce table.
+Use a transaction or atomic insert that returns a conflict when a nonce already exists. The PostgreSQL migration adds an expiry index; both implementations prune expired records during nonce claims. Retain only the minimum data required for replay prevention; do not store request signatures or body contents in the nonce table.
 
 Audit rejected authentication attempts without logging signatures, private data, or full request bodies. Apply rate limits to failed authentication and sync endpoints. Ensure key revocation immediately blocks new requests.
 
