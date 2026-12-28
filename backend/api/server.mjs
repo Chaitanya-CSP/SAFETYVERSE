@@ -87,7 +87,7 @@ function sendJson(res, status, data, origin) {
     'X-Frame-Options': 'DENY',
     'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Credentials': 'true',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-SV-Device-Code, X-SV-Key-Id, X-SV-Timestamp, X-SV-Nonce, X-SV-Signature',
     'Access-Control-Allow-Methods': 'GET, POST, PATCH, OPTIONS',
   });
   if (status === 204) {
