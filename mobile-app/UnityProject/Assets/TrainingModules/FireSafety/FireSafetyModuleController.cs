@@ -62,13 +62,35 @@ namespace SafetyVerse.Mobile.TrainingModules.FireSafety
 
         public void StartModule(IScenarioPresenter presenter)
         {
+            if (fireWorkshopPrefab == null)
+                throw new InvalidOperationException("Fire workshop scenario prefab is not assigned in the Unity Inspector.");
+
+            StopListeningToPresenter();
             _presenter = presenter ?? throw new ArgumentNullException(nameof(presenter));
+            _identifiedHazards.Clear();
+            _selectedPpe.Clear();
+            AlarmActivated = false;
+            ReachedAssemblyPoint = false;
+            ControlledExtinguisherDrillCompleted = false;
+            CurrentStage = FireSafetyStage.PlaceEnvironment;
+
             _presenter.OnStateChanged += HandlePresenterState;
             _presenter.OnObjectInteracted += HandleObjectInteracted;
-
-            CurrentStage = FireSafetyStage.PlaceEnvironment;
             _presenter.Initialize(fireWorkshopPrefab);
             SaveCheckpoint("in_progress", 10.0);
+        }
+
+        private void OnDisable()
+        {
+            StopListeningToPresenter();
+        }
+
+        private void StopListeningToPresenter()
+        {
+            if (_presenter == null) return;
+            _presenter.OnStateChanged -= HandlePresenterState;
+            _presenter.OnObjectInteracted -= HandleObjectInteracted;
+            _presenter = null;
         }
 
         private void HandlePresenterState(ScenarioDeliveryState state)
