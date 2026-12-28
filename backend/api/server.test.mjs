@@ -214,3 +214,21 @@ test('Full E2E API lifecycle: auth/RBAC, zero fake KPIs, idempotent sync, score-
     server.close();
   }
 });
+
+test('production API startup rejects missing and weak JWT secrets', () => {
+  const previousNodeEnv = process.env.NODE_ENV;
+  process.env.NODE_ENV = 'production';
+  try {
+    assert.throws(
+      () => createApiServer({ jwtSecret: undefined }),
+      /AUTH_COOKIE_SECRET must be configured in production/,
+    );
+    assert.throws(
+      () => createApiServer({ jwtSecret: 'too-short-secret' }),
+      /at least 32 bytes/,
+    );
+  } finally {
+    if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousNodeEnv;
+  }
+});
