@@ -106,12 +106,29 @@ async function readBody(req) {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
+const DEVELOPMENT_JWT_SECRET = 'dev-only-secret-change-in-prod-min-32-bytes';
+
+function resolveJwtSecret(configuredSecret) {
+  if (!configuredSecret) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('AUTH_COOKIE_SECRET must be configured in production.');
+    }
+    return DEVELOPMENT_JWT_SECRET;
+  }
+  if (process.env.NODE_ENV === 'production' &&
+      (Buffer.byteLength(configuredSecret, 'utf8') < 32 || configuredSecret === DEVELOPMENT_JWT_SECRET)) {
+    throw new Error('AUTH_COOKIE_SECRET must be at least 32 bytes and must not use the development secret in production.');
+  }
+  return configuredSecret;
+}
+
 export function createApiServer({
   db,
   databaseUrl = process.env.DATABASE_URL,
-  jwtSecret = process.env.AUTH_COOKIE_SECRET || 'dev-only-secret-change-in-prod-min-32-bytes',
+  jwtSecret = process.env.AUTH_COOKIE_SECRET,
   corsOrigin = process.env.CORS_ALLOWED_ORIGINS || 'http://localhost:5173',
 } = {}) {
+  jwtSecret = resolveJwtSecret(jwtSecret);
   const repo = db
     ? createSqliteRepo(db)
     : databaseUrl
