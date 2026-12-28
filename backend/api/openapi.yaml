@@ -3,10 +3,11 @@ info:
   title: SAFETYVERSE API
   version: 1.0.0
   description: >
-    REST API contract for the SAFETYVERSE Offline-First Mobile AR Vocational
-    Safety Training & QR Certification Platform. All authenticated endpoints
-    enforce HTTPS, JWT Bearer auth (or signed device tokens for sync), RBAC,
-    strict input validation, and audit logging.
+    API contract for the SAFETYVERSE vocational safety training and QR
+    certification platform. This file is being aligned with the current
+    implementation; sync routes currently use active device-code lookup and
+    do not yet verify cryptographic device request signatures. See the
+    implementation-status notes on the sync endpoints.
 servers:
   - url: http://localhost:4000/api/v1
     description: Local development API
@@ -227,8 +228,11 @@ paths:
     post:
       tags: [Sync]
       summary: Upload offline events batch with idempotency protection
-      security:
-        - deviceAuth: []
+      security: []
+      description: >
+        Current implementation checks that deviceCode belongs to an active
+        registered device. It does not verify a signed device token or request
+        signature. Do not treat deviceCode as cryptographic authentication.
       requestBody:
         required: true
         content:
@@ -251,8 +255,11 @@ paths:
     get:
       tags: [Sync]
       summary: Pull updated modules, trusted public keys, and certificate revocations
-      security:
-        - deviceAuth: []
+      security: []
+      description: >
+        Current implementation returns the full module catalogue, active trusted
+        public keys, and revocation records. The since parameter is reserved for
+        the planned incremental sync protocol and is currently ignored.
       parameters:
         - name: since
           in: query
@@ -386,10 +393,6 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
-    deviceAuth:
-      type: http
-      scheme: bearer
-      description: Signed device token verified against trusted_public_keys
   parameters:
     WorkerId:
       name: workerId
