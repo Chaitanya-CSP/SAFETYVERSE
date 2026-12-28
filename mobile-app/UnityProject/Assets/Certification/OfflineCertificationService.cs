@@ -106,10 +106,16 @@ namespace SafetyVerse.Mobile.Certification
                     now.ToString("o"), expires.ToString("o"), _signer.Algorithm, canonicalJson,
                     sigB64Url, payloadSha256);
 
+                var syncPayload = JsonUtility.ToJson(new CertificateSyncPayload
+                {
+                    workerId = workerId,
+                    attemptId = attemptId,
+                    envelope = envelope
+                });
                 _db.Execute(
                     @"INSERT INTO sync_outbox (id, idempotency_key, event_type, entity_type, entity_id, payload_json, status, created_at, updated_at)
                       VALUES (?, ?, 'certificate_issued', 'certificate', ?, ?, 'queued', ?, ?);",
-                    Guid.NewGuid().ToString(), Guid.NewGuid().ToString(), certId, canonicalJson,
+                    Guid.NewGuid().ToString(), Guid.NewGuid().ToString(), certId, syncPayload,
                     now.ToString("o"), now.ToString("o"));
             });
 
