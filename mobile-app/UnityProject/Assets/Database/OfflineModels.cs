@@ -99,6 +99,14 @@ namespace SafetyVerse.Mobile.Database
     }
 
     [Serializable]
+    public sealed class CertificateSyncPayload
+    {
+        public string workerId;
+        public string attemptId;
+        public string envelope;
+    }
+
+    [Serializable]
     public sealed class SyncOutboxEvent
     {
         public string Id;
