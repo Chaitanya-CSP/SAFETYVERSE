@@ -34,6 +34,17 @@ namespace SafetyVerse.Mobile.Database
     }
 
     [Serializable]
+    public sealed class WorkerSyncPayload
+    {
+        public string workerCode;
+        public string fullName;
+        public string department;
+        public string siteLocation;
+        public string jobRole;
+        public string preferredLocale;
+    }
+
+    [Serializable]
     public sealed class TrainingModuleInfo
     {
         public string Id;
