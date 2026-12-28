@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace SafetyVerse.Mobile.Database
 {
@@ -104,6 +105,32 @@ namespace SafetyVerse.Mobile.Database
         public string workerId;
         public string attemptId;
         public string envelope;
+    }
+
+    [Serializable]
+    public sealed class AssessmentResponseSyncPayload
+    {
+        public string questionCode;
+        public string optionId;
+        public List<string> optionIds = new List<string>();
+        public List<string> orderedIds = new List<string>();
+    }
+
+    [Serializable]
+    public sealed class AssessmentAttemptSyncPayload
+    {
+        public string workerId;
+        public string moduleCode;
+        public string localeUsed;
+        public List<AssessmentResponseSyncPayload> rawResponses = new List<AssessmentResponseSyncPayload>();
+        public double clientScorePct;
+        public bool passedClient;
+        public bool moduleCompleted;
+        public int attemptNumber;
+        public string shuffleSeed;
+        public string startedAt;
+        public string completedAt;
+        public int durationSeconds;
     }
 
     [Serializable]
