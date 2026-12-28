@@ -72,6 +72,14 @@ export function createLocalDatabase(dbPath = ':memory:') {
       created_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS device_request_nonces (
+      signing_device_id TEXT NOT NULL REFERENCES signing_devices(id) ON DELETE CASCADE,
+      nonce TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (signing_device_id, nonce)
+    );
+
     CREATE TABLE IF NOT EXISTS trusted_public_keys (
       id TEXT PRIMARY KEY,
       key_id TEXT NOT NULL UNIQUE,
