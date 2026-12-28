@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createPublicKey, randomUUID } from 'node:crypto';
 import http from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
@@ -43,6 +43,25 @@ const DeviceRegisterSchema = z.object({
   algorithm: z.enum(['ES256', 'Ed25519']),
   publicKeySpkiB64: z.string().min(16),
 });
+
+function isValidDevicePublicKey(algorithm, publicKeySpkiB64) {
+  if (typeof publicKeySpkiB64 !== 'string' || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(publicKeySpkiB64)) {
+    return false;
+  }
+
+  try {
+    const der = Buffer.from(publicKeySpkiB64, 'base64');
+    if (der.length === 0 || der.toString('base64') !== publicKeySpkiB64) return false;
+    const key = createPublicKey({ key: der, format: 'der', type: 'spki' });
+    if (algorithm === 'ES256') {
+      return key.asymmetricKeyType === 'ec' && key.asymmetricKeyDetails?.namedCurve === 'prime256v1';
+    }
+    if (algorithm === 'Ed25519') return key.asymmetricKeyType === 'ed25519';
+    return false;
+  } catch {
+    return false;
+  }
+}
 
 const SyncPushSchema = z.object({
   deviceCode: z.string().min(1),
@@ -310,6 +329,9 @@ export function createApiServer({
       if (req.method === 'POST' && pathname === '/devices/register') {
         if (!hasPermission(claims.roleCode, 'devices:manage')) return sendError(res, 403, 'FORBIDDEN', 'Insufficient permissions.', reqOrigin);
         const body = DeviceRegisterSchema.parse(await readBody(req));
+        if (!isValidDevicePublicKey(body.algorithm, body.publicKeySpkiB64)) {
+          return sendError(res, 400, 'INVALID_DEVICE_PUBLIC_KEY', 'Public key must be a valid SPKI key matching the selected algorithm.', reqOrigin);
+        }
         sendJson(res, 201, await repo.registerDevice(orgId, body), reqOrigin);
         return;
       }
