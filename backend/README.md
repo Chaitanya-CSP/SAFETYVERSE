@@ -40,3 +40,10 @@ Do not commit real environment files, credentials, private signing keys, or prod
 ## Important verification boundary
 
 Source code and automated tests are present in the repository. A green test/build result should only be claimed after running the commands in the current environment or through a successful CI workflow. The Unity Android APK and on-device ARCore behaviour still require a configured Unity/Android toolchain and physical-device testing.
+
+## Security limitations requiring follow-up
+
+- `/sync/pull` is currently public and returns the training-module catalogue, active trusted public keys, and certificate revocation metadata. It does not return worker records. Keep this response limited to non-personal verification/synchronization data.
+- `/sync/push` currently checks that the submitted device code maps to an active registered device, but it does **not** yet verify a per-request signature proving possession of that device's private key. A device code is an identifier, not an authentication factor. Do not treat this endpoint as production-hardened against device impersonation until signed request authentication, replay protection, and corresponding mobile-client tests are implemented.
+- Login and sync endpoints still need production-grade rate limiting and operational monitoring. The API's current source should not be represented as fully hardened merely because JWT secret configuration is enforced.
+- The public certificate verification endpoint intentionally exposes certificate status and snapshot fields. Review the fields against the project's privacy policy before using real worker data.
