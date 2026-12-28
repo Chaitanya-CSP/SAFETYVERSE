@@ -71,6 +71,19 @@ test('Full E2E API lifecycle: auth/RBAC, zero fake KPIs, idempotent sync, score-
     })).json();
     assert.ok(devReg.keyId);
 
+    // Reject malformed or algorithm-mismatched device public keys.
+    const invalidDeviceKeyRes = await fetch(`${baseUrl}/devices/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        deviceCode: 'AND-DEV-BAD',
+        algorithm: 'ES256',
+        publicKeySpkiB64: Buffer.from('not-an-spki-public-key').toString('base64'),
+      }),
+    });
+    assert.equal(invalidDeviceKeyRes.status, 400);
+    assert.equal((await invalidDeviceKeyRes.json()).error.code, 'INVALID_DEVICE_PUBLIC_KEY');
+
     // 4. Sync offline worker + progress + passing attempt + signed certificate
     const workerId = randomUUID();
     const progressId = randomUUID();
