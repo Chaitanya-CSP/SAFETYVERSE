@@ -60,3 +60,20 @@ Returns incremental updates since the client's last sync cursor:
 | Missing/unknown `question_code` or malformed response | Reject event | `status = 'rejected'`, `errorCode = 'INVALID_ASSESSMENT_RESPONSE'` |
 | Certificate submitted without passing attempt | Reject event | `status = 'rejected'`, `errorCode = 'ATTEMPT_NOT_PASSED'` |
 | Duplicate `certificate_code` / `payload_sha256` | Idempotent check | Same device replay → `duplicate`; conflicting payload → `rejected` + audit alert |
+
+### 2.1 Client/server event contract — integration status
+
+The following payloads describe the **server-side contract** accepted by the current sync processor. They are not evidence that the Unity client currently emits compatible requests.
+
+| Event type | Required payload fields used by the backend | Unity outbox audit |
+| --- | --- | --- |
+| `worker_upserted` | `workerCode`, `fullName`; optional `department`, `siteLocation`, `jobRole`, `preferredLocale` | **Incompatible as currently serialized.** The Unity code serializes a `WorkerProfile` object whose C# field names include `WorkerCode`, `FullName`, and `Id`. It does not produce the backend's lower-camel-case payload contract. |
+| `progress_updated` | `workerId`, `moduleCode`, `status`, `completionPct`; optional `completedSteps`, `deliveryMode` | **Incompatible as currently queued.** Unity currently emits `moduleId` rather than `moduleCode`; its manually assembled JSON also omits `completedSteps` and `deliveryMode`. |
+| `attempt_submitted` | `workerId`, `moduleCode`, `rawResponses`; optional scoring, locale and attempt metadata | No compatible Unity event producer has been verified in the inspected outbox implementation. |
+| `certificate_issued` | `workerId`, `attemptId`, `envelope` | No compatible Unity event producer has been verified in the inspected outbox implementation. |
+
+The backend envelope additionally requires `idempotencyKey` (UUID), `eventType`, `entityType`, `entityId` (UUID), and `clientCreatedAt` for every event. The HTTP batch requires `deviceCode` and an `events` array.
+
+**Required remediation before claiming end-to-end sync:** introduce an explicit Unity DTO per event type with deliberate JSON field names; serialize payloads through those DTOs rather than serializing database models; resolve module IDs to stable module codes before enqueueing progress events; implement the missing assessment/certificate event producers and acknowledgement/retry handling; then add cross-language contract fixtures and integration tests. Do not silently rename `moduleId` to `moduleCode` unless the value is confirmed to be the backend's canonical module code.
+
+This contract audit does not implement device request-signature verification or replay protection. The active-device-code-only authentication limitation described above remains.
