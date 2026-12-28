@@ -35,6 +35,7 @@ namespace SafetyVerse.Mobile.Core
             {
                 Persistence.InitializeSchema(sqliteSchemaSql.text);
             }
+            Persistence.EnsureBundledModules();
 
             Localization = new LocalizationService();
             if (enCatalogJson != null) Localization.LoadFromJson("en", enCatalogJson.text);
