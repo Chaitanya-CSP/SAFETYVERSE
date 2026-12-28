@@ -38,6 +38,12 @@ namespace SafetyVerse.Mobile.AR
 
         private void Update()
         {
+            if (State == ScenarioDeliveryState.PlacedActive)
+            {
+                HandlePlacedObjectTap();
+                return;
+            }
+
             if (State != ScenarioDeliveryState.ScanningSurface && State != ScenarioDeliveryState.ReadyToPlace)
                 return;
 
@@ -89,8 +95,26 @@ namespace SafetyVerse.Mobile.AR
             SetState(ScenarioDeliveryState.PlacedActive);
         }
 
+        private void HandlePlacedObjectTap()
+        {
+            if (arCamera == null || Input.touchCount == 0) return;
+
+            var touch = Input.GetTouch(0);
+            if (touch.phase != TouchPhase.Began) return;
+
+            var ray = arCamera.ScreenPointToRay(touch.position);
+            if (!Physics.Raycast(ray, out var hit, 40f)) return;
+
+            var target = hit.collider.GetComponentInParent<ScenarioInteractable>();
+            if (target == null || string.IsNullOrWhiteSpace(target.InteractableId)) return;
+
+            target.TriggerVisualFeedback();
+            NotifyObjectTapped(target.InteractableId);
+        }
+
         public void NotifyObjectTapped(string objectId)
         {
+            if (string.IsNullOrWhiteSpace(objectId)) return;
             OnObjectInteracted?.Invoke(objectId);
         }
 
