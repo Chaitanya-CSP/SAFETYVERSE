@@ -6,7 +6,7 @@
 
 | Threat | Mitigation |
 | --- | --- |
-| Master private key extracted from Android APK | Zero master keys in client; only device-specific non-exportable Keystore keys (`ES256`) whose public keys are admin-provisioned |
+| Master private key extracted from Android APK | Intended design: no master keys in client; device-specific non-exportable Keystore keys (`ES256`) with public keys provisioned by an administrator. **The current repository does not yet implement or verify Android Keystore key generation or proof-of-possession.** |
 | Forged/modified QR certificate | Asymmetric cryptographic signature verification (`SV1` envelope) against `trusted_public_keys`; tamper detection fails closed |
 | Client-side assessment score manipulation | Offline scores are provisional; server recomputes score authoritatively from `raw_responses` and `assessment_questions` on sync |
 | Replay / duplicate offline sync | Per-device UUIDv4 `idempotency_key` and duplicate handling are implemented. **Request-level device signature verification and nonce/timestamp replay protection are not yet implemented in the current `/sync/push` API route.** |
