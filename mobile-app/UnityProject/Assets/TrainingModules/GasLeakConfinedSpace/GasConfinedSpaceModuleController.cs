@@ -79,13 +79,35 @@ namespace SafetyVerse.Mobile.TrainingModules.GasLeakConfinedSpace
 
         public void StartModule(IScenarioPresenter presenter)
         {
+            if (confinedSpacePrefab == null)
+                throw new InvalidOperationException("Confined-space scenario prefab is not assigned in the Unity Inspector.");
+
+            StopListeningToPresenter();
             _presenter = presenter ?? throw new ArgumentNullException(nameof(presenter));
+            _foundIndicators.Clear();
+            _selectedPpe.Clear();
+            _verifiedControls.Clear();
+            DetectorAlarmRecognized = false;
+            EmergencyRescueProtocolCompleted = false;
+            CurrentStage = GasConfinedStage.PlaceConfinedSpace;
+
             _presenter.OnStateChanged += HandlePresenterState;
             _presenter.OnObjectInteracted += HandleObjectInteracted;
-
-            CurrentStage = GasConfinedStage.PlaceConfinedSpace;
             _presenter.Initialize(confinedSpacePrefab);
             SaveCheckpoint("in_progress", 10.0);
+        }
+
+        private void OnDisable()
+        {
+            StopListeningToPresenter();
+        }
+
+        private void StopListeningToPresenter()
+        {
+            if (_presenter == null) return;
+            _presenter.OnStateChanged -= HandlePresenterState;
+            _presenter.OnObjectInteracted -= HandleObjectInteracted;
+            _presenter = null;
         }
 
         private void HandlePresenterState(ScenarioDeliveryState state)
