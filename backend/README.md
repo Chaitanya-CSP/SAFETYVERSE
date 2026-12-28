@@ -1,9 +1,42 @@
 # Backend Services (`backend/`)
 
-Subdirectories:
-- `database/` — Canonical schema reference, mobile offline SQLite DDL (`sqlite_schema.sql`), and verification scripts (`verify_schemas.py`).
-- `migrations/` — Ordered PostgreSQL migrations (`0001_initial_schema.sql`, `0002_seed_reference_data.sql`).
-- `api/` — OpenAPI 3.1 contract (`openapi.yaml`). Runtime API service planned for **Phase 8**.
-- `authentication/` — Auth & RBAC modules (planned Phase 8).
-- `synchronization/` — Idempotent offline sync & server-side score validator (planned Phase 8).
-- `certification/` — Asymmetric QR signing (`ES256`/`Ed25519`), public-key registry & revocation service (planned Phase 7–8).
+The backend in this directory contains a Node.js API, authentication and role-based access control, offline synchronization, assessment validation, and QR-certificate verification.
+
+## Implemented source areas
+
+- `api/` — HTTP API server and OpenAPI 3.1 contract.
+- `authentication/` — password hashing, JWT signing/verification, and role permissions.
+- `database/` — SQLite local repository, PostgreSQL repository, schema definitions, and verification scripts.
+- `migrations/` — ordered PostgreSQL schema and reference-data migrations.
+- `synchronization/` — idempotent sync processing and server-side assessment score validation.
+- `certification/` — ES256/Ed25519 certificate signing and verification.
+
+## Run locally
+
+From the repository root:
+
+```powershell
+cd backend
+npm install
+$env:AUTH_COOKIE_SECRET = "replace-with-a-random-secret-at-least-32-bytes"
+npm test
+npm start
+```
+
+For a local development run, the API can use its development-only fallback secret when `NODE_ENV` is not `production`. Never use that fallback in a deployed environment.
+
+## Production configuration
+
+Set `AUTH_COOKIE_SECRET` to a high-entropy secret of at least 32 bytes. The API now refuses to start in production when this value is missing, shorter than 32 bytes, or equal to the development fallback.
+
+Also configure:
+
+- `DATABASE_URL` — PostgreSQL connection string.
+- `CORS_ALLOWED_ORIGINS` — comma-separated, explicit dashboard origins.
+- `PORT` — optional service port (defaults to 4000).
+
+Do not commit real environment files, credentials, private signing keys, or production database URLs.
+
+## Important verification boundary
+
+Source code and automated tests are present in the repository. A green test/build result should only be claimed after running the commands in the current environment or through a successful CI workflow. The Unity Android APK and on-device ARCore behaviour still require a configured Unity/Android toolchain and physical-device testing.
